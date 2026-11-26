@@ -53,6 +53,7 @@ public sealed class SimulationCheckpointStore(ApplicationDbContext db, Simulatio
     public async Task SaveAsync(Machine machine, MachineSimState state, IReadOnlyList<SimulationStatusChanged> transitions, CancellationToken ct = default)
     {
         var checkpoint = await db.SimulationCheckpoints.SingleOrDefaultAsync(row => row.MachineId == machine.Id, ct);
+        var isNewCheckpoint = checkpoint is null;
         if (checkpoint is null)
         {
             checkpoint = new SimulationCheckpoint { MachineId = machine.Id };
@@ -63,11 +64,23 @@ public sealed class SimulationCheckpointStore(ApplicationDbContext db, Simulatio
             throw new InvalidOperationException("A stale tick cannot overwrite a newer checkpoint.");
         }
 
+        var nowUtcOffset = DateTimeOffset.UtcNow;
+        var deltaProduced = isNewCheckpoint ? 0 : Math.Max(0, state.TotalProduced - checkpoint.TotalProduced);
+        var deltaActiveSeconds = !isNewCheckpoint &&
+                                 state.MachineStatus is MachineStatus.Running or MachineStatus.Warning &&
+                                 checkpoint.SavedAtUtc != default
+            ? (int)Math.Clamp((nowUtcOffset - checkpoint.SavedAtUtc).TotalSeconds, 0, 60)
+            : 0;
+        var isDegraded = state.MachineStatus == MachineStatus.Warning ||
+                         state.IsOverheating ||
+                         state.IsOvervibrating ||
+                         state.Wear > 0.65;
+
         checkpoint.SchemaVersion = state.SchemaVersion;
         checkpoint.TickNumber = state.TickNumber;
         checkpoint.ProfileVersion = state.ProfileVersion;
         checkpoint.LastTickAtUtc = state.LastTickAtUtc;
-        checkpoint.SavedAtUtc = DateTimeOffset.UtcNow;
+        checkpoint.SavedAtUtc = nowUtcOffset;
         checkpoint.Temperature = state.Temperature;
         checkpoint.Vibration = state.Vibration;
         checkpoint.PowerLoadKw = state.PowerLoadKw;
@@ -80,6 +93,18 @@ public sealed class SimulationCheckpointStore(ApplicationDbContext db, Simulatio
         checkpoint.MachineStatus = state.MachineStatus;
         machine.TotalProduced = state.TotalProduced;
         machine.Status = state.MachineStatus;
+
+        if (deltaProduced > 0 || deltaActiveSeconds > 0)
+        {
+            await ProductionLogAccumulator.RecordAsync(
+                db,
+                machine,
+                deltaProduced,
+                deltaActiveSeconds,
+                isDegraded,
+                nowUtcOffset.UtcDateTime,
+                ct);
+        }
 
         foreach (var change in transitions)
         {

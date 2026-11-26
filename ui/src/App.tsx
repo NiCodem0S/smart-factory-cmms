@@ -7,7 +7,9 @@ import MachineDetails from './components/machine_fleet/MachineDetails'
 import SimulationPage from './components/simulation/SimulationPage'
 import IncidentHistoryPage from './components/incidents/IncidentHistoryPage'
 import MaintenancePage from './components/maintenance/MaintenancePage'
+import AnalyticsPage from './components/analytics/AnalyticsPage'
 import ProductionLines from './components/production_lines/ProductionLines'
+import ProductionLineDetailsPage from './components/production_lines/ProductionLineDetailsPage'
 import ProductionLinesMockupV2 from './components/production_lines/ProductionLinesMockupV2'
 import FactoryProvider from './context/FactoryContext'
 import { AuthProvider } from './context/AuthContext'
@@ -33,9 +35,11 @@ function App() {
 											<Route path="/simulation" element={<SimulationPage />} />
 											<Route path="/incidents" element={<IncidentHistoryPage />} />
 											<Route path="/maintenance" element={<MaintenancePage />} />
+											<Route path="/analytics" element={<AnalyticsPage />} />
 											<Route path="/dashboard" element={<OperationsDashboard />} />
 											<Route path="/dashboard/backup" element={<FactoryDashboard />} />
 											<Route path="/production" element={<ProductionLines />} />
+											<Route path="/production/:id" element={<ProductionLineDetailsPage />} />
 											<Route path="/production1" element={<ProductionLinesMockupV2 />} />
 											<Route path="*" element={<Navigate to="/dashboard" replace />} />
 										</Routes>

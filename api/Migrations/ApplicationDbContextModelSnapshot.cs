@@ -331,6 +331,10 @@ namespace SmartFactoryCMMS.Api.Migrations
 
                     b.HasIndex("ShiftId");
 
+                    b.HasIndex("Timestamp");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("Timestamp"), new[] { "MachineId", "ShiftId", "GoodParts", "DefectiveParts", "ActiveOperatingSeconds", "IdealCycleTimeSeconds", "AverageCycleTimeSeconds" });
+
                     b.ToTable("ProductionLogs");
                 });
 
@@ -609,6 +613,8 @@ namespace SmartFactoryCMMS.Api.Migrations
 
                     b.HasIndex("Timestamp");
 
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("Timestamp"), new[] { "MachineId", "Temperature", "Vibration", "PowerLoadKw", "NetworkLatencyMs" });
+
                     b.HasIndex("MachineId", "Timestamp");
 
                     b.ToTable("TelemetryRead");
@@ -695,6 +701,10 @@ namespace SmartFactoryCMMS.Api.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("AssignedUserId");
+
+                    b.HasIndex("CreatedAt");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("CreatedAt"), new[] { "MachineId", "Type", "Status", "ResolvedAt" });
 
                     b.HasIndex("MachineId");
 

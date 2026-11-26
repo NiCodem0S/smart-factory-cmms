@@ -256,7 +256,12 @@ export default function ProductionLineCard({ line, onStatusChange }: ProductionL
                             />
                             <div>
                                 <h2 className="text-lg font-bold text-slate-800 flex items-center gap-3">
-                                    {line.orderInHall != null ? `L${line.orderInHall}: ` : ''}{line.name}
+                                    <Link
+                                        to={`/production/${line.id}`}
+                                        className="hover:text-blue-600 transition-colors"
+                                    >
+                                        {line.orderInHall != null ? `L${line.orderInHall}: ` : ''}{line.name}
+                                    </Link>
                                     <span
                                         className={`text-[10px] uppercase tracking-wider font-extrabold px-2.5 py-0.5 rounded-md border 
                                             ${line.status === 'Running'
@@ -318,9 +323,13 @@ export default function ProductionLineCard({ line, onStatusChange }: ProductionL
                                         )}
                                     </button>
                                 )}
-                                <button className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors">
+                                <Link
+                                    to={`/production/${line.id}`}
+                                    title="Open production line details"
+                                    className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                                >
                                     <Settings className="w-4 h-4" />
-                                </button>
+                                </Link>
                             </div>
                         </div>
                     </div>

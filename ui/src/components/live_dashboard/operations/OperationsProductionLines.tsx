@@ -306,7 +306,7 @@ export default function OperationsProductionLines({
                                         </span>
                                     ) : (
                                         <span className="truncate">
-                                            All stations nominal · {item.completedUnits.toLocaleString('en-GB')} pcs
+                                            All stations nominal · {item.completedUnits.toLocaleString('en-GB')} units
                                         </span>
                                     )}
                                     <span className="sf-ops-num text-[10.5px] shrink-0">{durationLabel}</span>

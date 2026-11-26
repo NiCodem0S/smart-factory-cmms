@@ -24,7 +24,15 @@ namespace SmartFactoryCMMS.Api.Data
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(ApplicationDbContext).Assembly);
         modelBuilder.Entity<Machine>().Property(m => m.SimulationEnabled).HasDefaultValue(false);
         modelBuilder.Entity<TelemetryRead>().HasIndex(t => new { t.MachineId, t.Timestamp });
-        modelBuilder.Entity<TelemetryRead>().HasIndex(t => t.Timestamp);
+        modelBuilder.Entity<TelemetryRead>()
+            .HasIndex(t => t.Timestamp)
+            .IncludeProperties(t => new { t.MachineId, t.Temperature, t.Vibration, t.PowerLoadKw, t.NetworkLatencyMs });
+        modelBuilder.Entity<ProductionLog>()
+            .HasIndex(p => p.Timestamp)
+            .IncludeProperties(p => new { p.MachineId, p.ShiftId, p.GoodParts, p.DefectiveParts, p.ActiveOperatingSeconds, p.IdealCycleTimeSeconds, p.AverageCycleTimeSeconds });
+        modelBuilder.Entity<WorkOrder>()
+            .HasIndex(w => w.CreatedAt)
+            .IncludeProperties(w => new { w.MachineId, w.Type, w.Status, w.ResolvedAt });
         modelBuilder.Entity<Incident>()
             .HasIndex(i => new { i.TriggeredAt, i.Id })
             .IncludeProperties(i => new { i.MachineId, i.Status, i.Severity });

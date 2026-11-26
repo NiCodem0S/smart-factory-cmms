@@ -43,7 +43,6 @@ import '../live_dashboard/operations/operations-dashboard.css'
 
 const THEME_STORAGE_KEY = 'sf-operations-theme'
 const PAGE_SIZE = 15
-const COUNT_CAP = 9999
 
 const RANGE_OPTIONS: { value: IncidentRange; label: string; dropdownLabel: string }[] = [
     { value: '24h', label: '24h', dropdownLabel: 'Last 24 hours' },
@@ -52,16 +51,21 @@ const RANGE_OPTIONS: { value: IncidentRange; label: string; dropdownLabel: strin
     { value: 'all', label: 'All', dropdownLabel: 'All time' },
 ]
 
-function formatCappedCount(count: number): { label: string; exactTitle?: string } {
-    if (count > COUNT_CAP) {
+function formatCompactCount(count: number): { label: string; exactTitle?: string } {
+    if (count >= 1_000_000) {
         return {
-            label: `${COUNT_CAP}+`,
+            label: `${(count / 1_000_000).toFixed(1)}M`,
+            exactTitle: `${count.toLocaleString('en-GB')} incidents`,
+        }
+    }
+    if (count >= 10_000) {
+        return {
+            label: `${(count / 1_000).toFixed(1)}K`,
             exactTitle: `${count.toLocaleString('en-GB')} incidents`,
         }
     }
     return {
-        label: String(count),
-        exactTitle: count >= 1000 ? `${count.toLocaleString('en-GB')} incidents` : undefined,
+        label: count.toLocaleString('en-GB'),
     }
 }
 
@@ -339,11 +343,11 @@ export default function IncidentHistoryPage() {
     const openTotal = summary ? summary.active + summary.acknowledged : 0
 
     const statusTabs: { value: IncidentStatusFilter; label: string; count?: number }[] = [
-        { value: 'All', label: 'All', count: summary?.total },
+        { value: 'All', label: 'All' },
         { value: 'Open', label: 'Open', count: summary ? openTotal : undefined },
         { value: 'Active', label: 'Active', count: summary?.active },
         { value: 'Acknowledged', label: 'Ack', count: summary?.acknowledged },
-        { value: 'Resolved', label: 'Resolved', count: summary?.resolved },
+        { value: 'Resolved', label: 'Resolved' },
     ]
 
     const startIdx = totalCount === 0 ? 0 : (page - 1) * PAGE_SIZE + 1
@@ -688,13 +692,13 @@ export default function IncidentHistoryPage() {
                                                                         background: 'var(--sf-error-bg)',
                                                                         color: 'var(--sf-error)',
                                                                     }}
-                                                                    title={formatCappedCount(spot.criticalCount).exactTitle}
+                                                                    title={formatCompactCount(spot.criticalCount).exactTitle}
                                                                 >
-                                                                    {formatCappedCount(spot.criticalCount).label} crit
+                                                                    {formatCompactCount(spot.criticalCount).label} crit
                                                                 </span>
                                                             )}
-                                                            <span title={formatCappedCount(spot.totalCount).exactTitle}>
-                                                                {formatCappedCount(spot.totalCount).label}
+                                                            <span title={formatCompactCount(spot.totalCount).exactTitle}>
+                                                                {formatCompactCount(spot.totalCount).label}
                                                             </span>
                                                         </span>
                                                     </div>
@@ -729,51 +733,7 @@ export default function IncidentHistoryPage() {
                                 style={{ borderColor: 'var(--sf-border)' }}
                             >
                                 <div className="flex items-center flex-wrap gap-2">
-                                    {/* Status segmented tabs with capped counts (9999+ with exact tooltip) */}
-                                    <div
-                                        className="inline-flex items-center p-0.5 rounded-xl border gap-0.5"
-                                        style={{ background: 'var(--sf-surface-2)', borderColor: 'var(--sf-border)' }}
-                                        role="tablist"
-                                        aria-label="Filter by status"
-                                    >
-                                        {statusTabs.map(tab => {
-                                            const active = statusFilter === tab.value
-                                            const formatted =
-                                                tab.count !== undefined ? formatCappedCount(tab.count) : null
-                                            return (
-                                                <button
-                                                    key={tab.value}
-                                                    type="button"
-                                                    role="tab"
-                                                    aria-selected={active}
-                                                    title={formatted?.exactTitle}
-                                                    onClick={() => {
-                                                        setStatusFilter(tab.value)
-                                                        setPage(1)
-                                                    }}
-                                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer"
-                                                    style={
-                                                        active
-                                                            ? {
-                                                                  background: 'var(--sf-surface)',
-                                                                  color: 'var(--sf-accent)',
-                                                                  boxShadow: '0 1px 2px rgba(15,23,42,0.08)',
-                                                              }
-                                                            : { color: 'var(--sf-muted)' }
-                                                    }
-                                                >
-                                                    <span>{tab.label}</span>
-                                                    {formatted && (
-                                                        <span className="sf-ops-num text-[10.5px] opacity-75">
-                                                            {formatted.label}
-                                                        </span>
-                                                    )}
-                                                </button>
-                                            )
-                                        })}
-                                    </div>
-
-                                    {/* Period dropdown filter (defaults to Last 7 days, synced with Incident Pulse) */}
+                                    {/* Period dropdown filter (leftmost filter, synced with Incident Pulse) */}
                                     <div className="relative" ref={rangeDropdownRef}>
                                         <button
                                             type="button"
@@ -829,6 +789,47 @@ export default function IncidentHistoryPage() {
                                                 })}
                                             </div>
                                         )}
+                                    </div>
+
+                                    {/* Status segmented tabs (counts only on actionable open queues, no 9999+ cap) */}
+                                    <div
+                                        className="inline-flex items-center p-0.5 rounded-xl border gap-0.5"
+                                        style={{ background: 'var(--sf-surface-2)', borderColor: 'var(--sf-border)' }}
+                                        role="tablist"
+                                        aria-label="Filter by status"
+                                    >
+                                        {statusTabs.map(tab => {
+                                            const active = statusFilter === tab.value
+                                            return (
+                                                <button
+                                                    key={tab.value}
+                                                    type="button"
+                                                    role="tab"
+                                                    aria-selected={active}
+                                                    onClick={() => {
+                                                        setStatusFilter(tab.value)
+                                                        setPage(1)
+                                                    }}
+                                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer"
+                                                    style={
+                                                        active
+                                                            ? {
+                                                                  background: 'var(--sf-surface)',
+                                                                  color: 'var(--sf-accent)',
+                                                                  boxShadow: '0 1px 2px rgba(15,23,42,0.08)',
+                                                              }
+                                                            : { color: 'var(--sf-muted)' }
+                                                    }
+                                                >
+                                                    <span>{tab.label}</span>
+                                                    {tab.count !== undefined && (
+                                                        <span className="sf-ops-num text-[10.5px] opacity-75">
+                                                            {tab.count.toLocaleString('en-GB')}
+                                                        </span>
+                                                    )}
+                                                </button>
+                                            )
+                                        })}
                                     </div>
 
                                     {/* Severity filter */}
@@ -1133,9 +1134,9 @@ export default function IncidentHistoryPage() {
                                 className="px-4 py-2.5 border-t flex flex-wrap items-center justify-between gap-2 text-xs"
                                 style={{ borderColor: 'var(--sf-border)', color: 'var(--sf-muted)' }}
                             >
-                                <span className="sf-ops-num" title={formatCappedCount(totalCount).exactTitle}>
+                                <span className="sf-ops-num">
                                     Showing {startIdx.toLocaleString('en-GB')}–{endIdx.toLocaleString('en-GB')} of{' '}
-                                    {formatCappedCount(totalCount).label}
+                                    {totalCount.toLocaleString('en-GB')}
                                 </span>
                                 <div className="flex items-center gap-1.5">
                                     <button

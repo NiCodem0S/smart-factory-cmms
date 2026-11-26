@@ -1,5 +1,10 @@
 import { apiClient } from './apiClient'
-import { CreateProductionLineDto, ProductionLineDto } from '../types/production'
+import {
+    CreateProductionLineDto,
+    ProductionLineDetails,
+    ProductionLineDetailsRange,
+    ProductionLineDto,
+} from '../types/production'
 
 export async function fetchLinesByHallId(
     factoryHallId?: string | null,
@@ -8,6 +13,20 @@ export async function fetchLinesByHallId(
     const response = await apiClient.get<ProductionLineDto[]>(`/ProductionLines`, {
         params: factoryHallId ? { factoryHallId } : {},
         signal
+    })
+
+    return response.data
+}
+
+export async function fetchProductionLineDetails(
+    lineId: string,
+    range: ProductionLineDetailsRange = '7d',
+    signal?: AbortSignal
+): Promise<ProductionLineDetails> {
+    const response = await apiClient.get<ProductionLineDetails>(`/ProductionLines/${lineId}/details`, {
+        params: { range },
+        timeout: 20_000,
+        signal,
     })
 
     return response.data

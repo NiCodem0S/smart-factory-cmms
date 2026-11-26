@@ -222,13 +222,32 @@ public sealed class TelemetryIngestionService(
         }
 
         // Persist status change or periodic production counter sync to SQL
-        var shouldSyncCounter = currentProduced != machine.TotalProduced &&
+        var deltaProduced = Math.Max(0, currentProduced - machine.TotalProduced);
+        var shouldSyncCounter = deltaProduced > 0 &&
             (now - tracker.LastSqlCounterSyncUtc).TotalSeconds >= options.Value.CheckpointIntervalSeconds;
 
         if (currentStatus != previousStatus || sqlDirty || shouldSyncCounter)
         {
+            var deltaActiveSeconds = currentStatus is MachineStatus.Running or MachineStatus.Warning
+                ? tracker.LastSqlCounterSyncUtc != default
+                    ? (int)Math.Clamp((now - tracker.LastSqlCounterSyncUtc).TotalSeconds, 0, 60)
+                    : Math.Clamp(machine.ExpectedIntervalSeconds, 1, 60)
+                : 0;
+
             machine.Status = currentStatus;
             machine.TotalProduced = currentProduced;
+
+            if (deltaProduced > 0 || deltaActiveSeconds > 0)
+            {
+                await ProductionLogAccumulator.RecordAsync(
+                    db,
+                    machine,
+                    deltaProduced,
+                    deltaActiveSeconds,
+                    isDegraded: currentStatus == MachineStatus.Warning || (latestState?.IsOverheating ?? false) || (latestState?.IsOvervibrating ?? false),
+                    now.UtcDateTime,
+                    ct);
+            }
 
             if (machine.ProductionLineId.HasValue && currentStatus != previousStatus)
             {

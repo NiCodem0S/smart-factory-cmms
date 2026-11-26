@@ -43,6 +43,7 @@ builder.Services.AddAutoMapper(config =>
 });
 // Add services to the container.
 
+builder.Services.AddMemoryCache();
 builder.Services.AddControllers().AddJsonOptions(options =>
 {
     options.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter());

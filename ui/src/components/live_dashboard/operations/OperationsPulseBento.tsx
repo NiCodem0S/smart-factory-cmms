@@ -574,7 +574,7 @@ export default function OperationsPulseBento({
                                 <span className="sf-ops-num text-[26px] font-semibold leading-none tracking-[-0.04em]">
                                     {summary.totalProduced.toLocaleString('en-GB')}
                                 </span>
-                                <span className="text-[11px] font-medium" style={{ color: 'var(--sf-muted)' }}>pcs</span>
+                                <span className="text-[11px] font-medium" style={{ color: 'var(--sf-muted)' }}>units</span>
                             </div>
                         </div>
                         <span

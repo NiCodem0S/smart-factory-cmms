@@ -30,6 +30,7 @@ public sealed class IncidentsController(ApplicationDbContext db, IUserContext us
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 15,
         [FromQuery] Guid? factoryHallId = null,
+        [FromQuery] Guid? productionLineId = null,
         [FromQuery] Guid? machineId = null,
         [FromQuery] string? status = null,
         [FromQuery] string? severity = null,
@@ -77,6 +78,11 @@ public sealed class IncidentsController(ApplicationDbContext db, IUserContext us
             var hallId = effectiveHallId.Value;
             machinesQuery = machinesQuery.Where(m => m.FactoryHallId == hallId);
         }
+        if (productionLineId.HasValue)
+        {
+            var lineId = productionLineId.Value;
+            machinesQuery = machinesQuery.Where(m => m.ProductionLineId == lineId);
+        }
 
         var machineMeta = await machinesQuery
             .Select(m => new
@@ -103,7 +109,7 @@ public sealed class IncidentsController(ApplicationDbContext db, IUserContext us
         }
 
         var accessibleIds = machineMeta.Keys.ToArray();
-        var needsMachineScopeFilter = effectiveHallId.HasValue || await db.Machines.AsNoTracking().AnyAsync(m => !m.IsActive, ct);
+        var needsMachineScopeFilter = effectiveHallId.HasValue || productionLineId.HasValue || await db.Machines.AsNoTracking().AnyAsync(m => !m.IsActive, ct);
 
         // Single-table indexed base query (Hall + Time Range)
         var baseQuery = db.Incidents.AsNoTracking()

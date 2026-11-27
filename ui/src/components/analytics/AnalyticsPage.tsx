@@ -4,23 +4,32 @@ import {
     Activity,
     ArrowUpRight,
     Building2,
+    CheckCircle2,
+    Clock,
+    Cpu,
     Download,
     Factory,
     Gauge,
+    HeartPulse,
     Menu,
     Moon,
     PackageCheck,
     Printer,
     Radio,
     RefreshCw,
+    ShieldAlert,
+    Sparkles,
     Sun,
     TriangleAlert,
+    Wrench,
     Zap,
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { useFactory } from '../../context/FactoryContext'
 import { NavigationContext } from '../../context/NavigationContext'
 import { downloadAnalyticsCsv, fetchAnalyticsOverview } from '../../services/analyticsService'
+import { dispatchDashboardWorkOrder } from '../../services/dashboardService'
+import { fetchPredictiveHealth, recalculatePredictiveHealth } from '../../services/predictiveService'
 import { simulationError } from '../../services/simulationService'
 import type {
     AnalyticsDailyTrend,
@@ -29,6 +38,11 @@ import type {
     AnalyticsRange,
     AnalyticsWearPoint,
 } from '../../types/analytics'
+import type {
+    PredictiveHealthOverview,
+    PredictiveMachineItem,
+    PredictiveRiskLevel,
+} from '../../types/predictive'
 import Select from '../common/Select'
 import { shortHallPillName } from '../live_dashboard/operations/operationsHelpers'
 import '../live_dashboard/operations/operations-dashboard.css'
@@ -719,6 +733,46 @@ function OeeConcentricRings({
     )
 }
 
+function predictiveScoreTone(score: number): { fg: string; bg: string } {
+    if (score >= 75) return { fg: 'var(--sf-running)', bg: 'var(--sf-running-bg)' }
+    if (score >= 50) return { fg: 'var(--sf-warning)', bg: 'var(--sf-warning-bg)' }
+    return { fg: 'var(--sf-error)', bg: 'var(--sf-error-bg)' }
+}
+
+function formatRul(hours: number): string {
+    if (hours >= 240) return `${Math.round(hours / 24)}d`
+    return `${hours}h`
+}
+
+function MiniHealthRing({ score, size = 40 }: { score: number; size?: number }) {
+    const clamped = Math.max(0, Math.min(100, score))
+    const r = 18
+    const c = 2 * Math.PI * r
+    const dash = (clamped / 100) * c
+    const tone = predictiveScoreTone(clamped)
+    return (
+        <div className="relative shrink-0 flex items-center justify-center" style={{ width: size, height: size }}>
+            <svg viewBox="0 0 46 46" className="w-full h-full -rotate-90">
+                <circle cx="23" cy="23" r={r} fill={tone.bg} stroke="var(--sf-border)" strokeWidth="5" />
+                <circle
+                    cx="23"
+                    cy="23"
+                    r={r}
+                    fill="none"
+                    stroke={tone.fg}
+                    strokeWidth="5"
+                    strokeLinecap="round"
+                    strokeDasharray={`${dash} ${c}`}
+                    className="transition-all duration-500"
+                />
+            </svg>
+            <span className="absolute inset-0 flex items-center justify-center sf-ops-num text-[11px] font-extrabold">
+                {clamped}
+            </span>
+        </div>
+    )
+}
+
 export default function AnalyticsPage() {
     const navigate = useNavigate()
     const { user } = useAuth()
@@ -746,6 +800,12 @@ export default function AnalyticsPage() {
     const [hoveredFaultDay, setHoveredFaultDay] = useState<AnalyticsDailyTrend | null>(null)
     const [hoveredHeatCell, setHoveredHeatCell] = useState<AnalyticsHeatmapCell | null>(null)
     const [hoveredWear, setHoveredWear] = useState<AnalyticsWearPoint | null>(null)
+    const [predictive, setPredictive] = useState<PredictiveHealthOverview | null>(null)
+    const [loadingPredictive, setLoadingPredictive] = useState(true)
+    const [recalculatingPredictive, setRecalculatingPredictive] = useState(false)
+    const [schedulingWoId, setSchedulingWoId] = useState<string | null>(null)
+    const [hoveredPredictive, setHoveredPredictive] = useState<PredictiveMachineItem | null>(null)
+    const [predictiveFilter, setPredictiveFilter] = useState<PredictiveRiskLevel | 'All'>('All')
     const [toast, setToast] = useState<string | null>(null)
 
     const toastTimerRef = useRef<number | null>(null)
@@ -822,6 +882,57 @@ export default function AnalyticsPage() {
         return () => controller.abort()
     }, [loadAnalytics])
 
+    const loadPredictive = useCallback(
+        async (signal?: AbortSignal) => {
+            setLoadingPredictive(prev => prev || !predictive)
+            try {
+                const res = await fetchPredictiveHealth(isSuperAdmin ? selectedHallId : null, signal)
+                if (!signal?.aborted) setPredictive(res)
+            } catch {
+                // Keep main analytics responsive even if predictive call fails
+            } finally {
+                if (!signal?.aborted) setLoadingPredictive(false)
+            }
+        },
+        [isSuperAdmin, selectedHallId],
+    )
+
+    useEffect(() => {
+        const controller = new AbortController()
+        void loadPredictive(controller.signal)
+        return () => controller.abort()
+    }, [loadPredictive])
+
+    const handleSavePredictiveSnapshot = async () => {
+        setRecalculatingPredictive(true)
+        try {
+            const res = await recalculatePredictiveHealth(isSuperAdmin ? selectedHallId : null)
+            setPredictive(res)
+            showToast(`Saved ${res.machines.length} predictive health snapshots`)
+        } catch (err) {
+            showToast(simulationError(err))
+        } finally {
+            setRecalculatingPredictive(false)
+        }
+    }
+
+    const handleSchedulePredictiveWo = async (item: PredictiveMachineItem) => {
+        setSchedulingWoId(item.machineId)
+        try {
+            const created = await dispatchDashboardWorkOrder(
+                item.machineId,
+                `Predictive Service: ${item.predictedFailureComponent} (Health ${item.healthScore}/100, RUL ~${formatRul(item.remainingUsefulLifeHours)})`,
+                item.riskLevel === 'Critical' ? 'Critical' : 'Predictive',
+            )
+            showToast(`Scheduled ${created.ticketNumber} for ${item.machineName}`)
+            await loadPredictive()
+        } catch (err) {
+            showToast(simulationError(err))
+        } finally {
+            setSchedulingWoId(null)
+        }
+    }
+
     const handleExportCsv = async () => {
         setExporting(true)
         try {
@@ -869,6 +980,18 @@ export default function AnalyticsPage() {
     const shifts = data?.shifts ?? []
     const maxShiftOutput = Math.max(1, ...shifts.map(s => s.goodParts))
     const kpis = data?.kpis
+
+    const predictiveMachines = predictive?.machines ?? []
+    const filteredPredictiveMachines = useMemo(
+        () =>
+            predictiveFilter === 'All'
+                ? predictiveMachines
+                : predictiveMachines.filter(m => m.riskLevel === predictiveFilter),
+        [predictiveMachines, predictiveFilter],
+    )
+    const predictiveComponents = predictive?.componentRisks ?? []
+    const maxPredictiveCompCount = Math.max(1, ...predictiveComponents.map(c => c.affectedMachines))
+    const predictiveSummary = predictive?.summary
 
     return (
         <div className="sf-ops-root flex flex-col min-h-full relative" data-theme={theme}>
@@ -1037,7 +1160,10 @@ export default function AnalyticsPage() {
                     <button
                         type="button"
                         disabled={refreshing}
-                        onClick={() => void loadAnalytics(undefined, true, true)}
+                        onClick={() => {
+                            void loadAnalytics(undefined, true, true)
+                            void loadPredictive()
+                        }}
                         className="inline-flex items-center justify-center p-2 rounded-xl border cursor-pointer transition-all disabled:opacity-50"
                         style={{
                             background: 'var(--sf-surface)',
@@ -1350,15 +1476,10 @@ export default function AnalyticsPage() {
 
                             {/* Output by Production Line & Product */}
                             <section className="sf-ops-card p-5 flex flex-col justify-between gap-3.5">
-                                <div>
-                                    <h2 className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
-                                        <Factory className="w-3.5 h-3.5" style={{ color: 'var(--sf-accent)' }} />
-                                        Output by Production Line
-                                    </h2>
-                                    <p className="text-[11px] mt-0.5" style={{ color: 'var(--sf-muted)' }}>
-                                        End-of-line finished units, bottleneck cycle time, and {range} energy share
-                                    </p>
-                                </div>
+                                <h2 className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
+                                    <Factory className="w-3.5 h-3.5" style={{ color: 'var(--sf-accent)' }} />
+                                    Output by Production Line
+                                </h2>
 
                                 {lines.length === 0 ? (
                                     <div className="py-10 text-center text-xs" style={{ color: 'var(--sf-muted)' }}>
@@ -1763,6 +1884,362 @@ export default function AnalyticsPage() {
                                 </div>
                             </section>
                         </div>
+
+                        {/* ROW 4: PREDICTIVE FLEET HEALTH & RUL */}
+                        <section className="space-y-3 pt-1">
+                            {/* Compact Predictive Header Strip */}
+                            <div
+                                className="sf-ops-card px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+                            >
+                                <div className="flex items-center flex-wrap gap-3 min-w-0">
+                                    <div className="flex items-center gap-2">
+                                        <HeartPulse className="w-4 h-4 shrink-0" style={{ color: 'var(--sf-accent)' }} />
+                                        <h2 className="text-xs font-extrabold uppercase tracking-wider">
+                                            Predictive Fleet Health & RUL
+                                        </h2>
+                                    </div>
+
+                                    {predictiveSummary && (
+                                        <div className="flex items-center flex-wrap gap-2 text-[11px] sf-ops-num">
+                                            <span
+                                                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-bold"
+                                                style={{
+                                                    background: predictiveScoreTone(predictiveSummary.fleetHealthScore).bg,
+                                                    color: predictiveScoreTone(predictiveSummary.fleetHealthScore).fg,
+                                                }}
+                                            >
+                                                Fleet Index {predictiveSummary.fleetHealthScore}/100
+                                            </span>
+                                            {predictiveSummary.criticalRiskCount > 0 && (
+                                                <span
+                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold"
+                                                    style={{ background: 'var(--sf-error-bg)', color: 'var(--sf-error)' }}
+                                                >
+                                                    <ShieldAlert className="w-3 h-3" />
+                                                    {predictiveSummary.criticalRiskCount} Critical
+                                                </span>
+                                            )}
+                                            {predictiveSummary.atRiskCount > 0 && (
+                                                <span
+                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold"
+                                                    style={{ background: 'var(--sf-warning-bg)', color: 'var(--sf-warning)' }}
+                                                >
+                                                    {predictiveSummary.atRiskCount} Watchlist
+                                                </span>
+                                            )}
+                                            {predictiveSummary.lowestRulHours !== null && (
+                                                <span
+                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-semibold"
+                                                    style={{
+                                                        background: 'var(--sf-surface-2)',
+                                                        borderColor: 'var(--sf-border)',
+                                                        color: 'var(--sf-text-2)',
+                                                    }}
+                                                >
+                                                    <Clock className="w-3 h-3 text-amber-500" />
+                                                    Shortest RUL ~{formatRul(predictiveSummary.lowestRulHours)}
+                                                    {predictiveSummary.lowestRulMachineName
+                                                        ? ` · ${predictiveSummary.lowestRulMachineName}`
+                                                        : ''}
+                                                </span>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+
+                                <div className="sf-no-print flex items-center gap-2 shrink-0">
+                                    {predictiveSummary?.lastCalculatedAtUtc && (
+                                        <span className="text-[10.5px] sf-ops-num hidden sm:inline" style={{ color: 'var(--sf-muted)' }}>
+                                            Snapshot {new Date(predictiveSummary.lastCalculatedAtUtc).toLocaleTimeString('en-GB')}
+                                        </span>
+                                    )}
+                                    <button
+                                        type="button"
+                                        disabled={recalculatingPredictive || loadingPredictive}
+                                        onClick={() => void handleSavePredictiveSnapshot()}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+                                        title="Recalculate and persist current machine health scores into MachinePredictions"
+                                    >
+                                        <Sparkles className={`w-3.5 h-3.5 ${recalculatingPredictive ? 'animate-spin' : ''}`} />
+                                        <span>{recalculatingPredictive ? 'Saving…' : 'Save Snapshot'}</span>
+                                    </button>
+                                </div>
+                            </div>
+
+                            {loadingPredictive && !predictive ? (
+                                <div className="sf-ops-card p-8 flex items-center justify-center gap-2 text-xs" style={{ color: 'var(--sf-muted)' }}>
+                                    <Activity className="w-4 h-4 animate-pulse" style={{ color: 'var(--sf-accent)' }} />
+                                    <span>Computing fleet health scores and remaining useful life…</span>
+                                </div>
+                            ) : predictive && predictiveMachines.length > 0 ? (
+                                <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1.35fr)] gap-3">
+                                    {/* Left: Fleet Health Spectrum + At-Risk Subsystems */}
+                                    <div className="sf-ops-card p-5 flex flex-col justify-between gap-4">
+                                        <div className="space-y-3">
+                                            <div>
+                                                <h3 className="text-xs font-bold uppercase tracking-wider">
+                                                    Fleet Health Spectrum (Lowest → Highest)
+                                                </h3>
+                                                <p className="text-xs sf-ops-num mt-0.5 truncate" style={{ color: 'var(--sf-muted)' }}>
+                                                    {hoveredPredictive
+                                                        ? `${hoveredPredictive.machineName} · Score ${hoveredPredictive.healthScore}/100 · RUL ~${formatRul(hoveredPredictive.remainingUsefulLifeHours)} · ${hoveredPredictive.predictedFailureComponent}`
+                                                        : 'Hover any bar to inspect health score and RUL · click to open machine'}
+                                                </p>
+                                            </div>
+
+                                            <div
+                                                className="relative h-[164px] flex flex-col justify-end"
+                                                onMouseLeave={() => setHoveredPredictive(null)}
+                                            >
+                                                <div
+                                                    className="pointer-events-none absolute left-0 right-0 border-t border-dashed"
+                                                    style={{ bottom: '50%', borderColor: 'var(--sf-error)', opacity: 0.45 }}
+                                                />
+                                                <div
+                                                    className="pointer-events-none absolute left-0 right-0 border-t border-dashed"
+                                                    style={{ bottom: '75%', borderColor: 'var(--sf-warning)', opacity: 0.45 }}
+                                                />
+                                                <div className="flex items-end gap-1.5 h-[142px] pt-2">
+                                                    {predictiveMachines.map(m => {
+                                                        const tone = predictiveScoreTone(m.healthScore)
+                                                        const isHovered = hoveredPredictive?.machineId === m.machineId
+                                                        return (
+                                                            <Link
+                                                                key={m.machineId}
+                                                                to={`/machines/${m.machineId}`}
+                                                                onMouseEnter={() => setHoveredPredictive(m)}
+                                                                className="flex-1 h-full flex flex-col justify-end items-center gap-1 min-w-[10px]"
+                                                            >
+                                                                <div className="w-full flex-1 flex items-end justify-center max-w-[26px]">
+                                                                    <div
+                                                                        className="w-full rounded-t-[4px] transition-all"
+                                                                        style={{
+                                                                            height: `${Math.max(8, m.healthScore)}%`,
+                                                                            background: tone.fg,
+                                                                            opacity: hoveredPredictive && !isHovered ? 0.32 : 0.92,
+                                                                        }}
+                                                                    />
+                                                                </div>
+                                                                <span
+                                                                    className="text-[9px] sf-ops-num truncate max-w-full"
+                                                                    style={{ color: isHovered ? 'var(--sf-text)' : 'var(--sf-muted)' }}
+                                                                >
+                                                                    {m.serialNumber?.split('-')[0] ?? m.machineName.slice(0, 4)}
+                                                                </span>
+                                                            </Link>
+                                                        )
+                                                    })}
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        {/* At-Risk Subsystems breakdown */}
+                                        <div className="pt-3 border-t space-y-2.5" style={{ borderColor: 'var(--sf-border)' }}>
+                                            <div className="flex items-center justify-between gap-2">
+                                                <h3 className="text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5" style={{ color: 'var(--sf-text-2)' }}>
+                                                    <Cpu className="w-3.5 h-3.5" style={{ color: 'var(--sf-accent)' }} />
+                                                    At-Risk Subsystems
+                                                </h3>
+                                                <span className="text-[10.5px] sf-ops-num" style={{ color: 'var(--sf-muted)' }}>
+                                                    {predictiveSummary?.healthyCount ?? 0}/{predictiveMachines.length} healthy (≥75)
+                                                </span>
+                                            </div>
+                                            {predictiveComponents.length === 0 ? (
+                                                <div className="flex items-center gap-2 py-2 text-xs font-semibold" style={{ color: 'var(--sf-running)' }}>
+                                                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                                    <span>All equipment subsystems operating above 75 health score</span>
+                                                </div>
+                                            ) : (
+                                                <div className="space-y-2">
+                                                    {predictiveComponents.slice(0, 4).map(comp => {
+                                                        const tone = predictiveScoreTone(comp.avgHealthScore)
+                                                        const pct = Math.max(10, Math.round((comp.affectedMachines / maxPredictiveCompCount) * 100))
+                                                        return (
+                                                            <div key={comp.component} className="space-y-1">
+                                                                <div className="flex items-center justify-between text-[11.5px] gap-2">
+                                                                    <span className="font-semibold truncate">{comp.component}</span>
+                                                                    <span className="sf-ops-num text-[11px] shrink-0 flex items-center gap-2">
+                                                                        <strong>{comp.affectedMachines} {comp.affectedMachines === 1 ? 'unit' : 'units'}</strong>
+                                                                        <span style={{ color: tone.fg }}>avg {comp.avgHealthScore}</span>
+                                                                    </span>
+                                                                </div>
+                                                                <div className="h-1.5 w-full rounded-full overflow-hidden" style={{ background: 'var(--sf-border)' }}>
+                                                                    <div
+                                                                        className="h-full rounded-full transition-all duration-500"
+                                                                        style={{ width: `${pct}%`, background: tone.fg }}
+                                                                    />
+                                                                </div>
+                                                            </div>
+                                                        )
+                                                    })}
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {/* Right: Priority Predictive Watchlist */}
+                                    <div className="sf-ops-card overflow-hidden flex flex-col">
+                                        <div
+                                            className="px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2"
+                                            style={{ borderColor: 'var(--sf-border)' }}
+                                        >
+                                            <div>
+                                                <h3 className="text-xs font-bold uppercase tracking-wider">
+                                                    Priority Predictive Watchlist
+                                                </h3>
+                                                <p className="text-[11px] mt-0.5" style={{ color: 'var(--sf-muted)' }}>
+                                                    Sorted lowest health first · dispatch predictive work orders directly
+                                                </p>
+                                            </div>
+                                            <div
+                                                className="sf-no-print inline-flex items-center p-0.5 rounded-xl border gap-0.5"
+                                                style={{ background: 'var(--sf-surface-2)', borderColor: 'var(--sf-border)' }}
+                                            >
+                                                {(['All', 'Critical', 'AtRisk', 'Healthy'] as const).map(f => {
+                                                    const active = predictiveFilter === f
+                                                    return (
+                                                        <button
+                                                            key={f}
+                                                            type="button"
+                                                            onClick={() => setPredictiveFilter(f)}
+                                                            className="px-2 py-1 rounded-lg text-[10.5px] font-bold cursor-pointer"
+                                                            style={
+                                                                active
+                                                                    ? {
+                                                                          background: 'var(--sf-surface)',
+                                                                          color: 'var(--sf-accent)',
+                                                                          boxShadow: '0 1px 2px rgba(15,23,42,0.08)',
+                                                                      }
+                                                                    : { color: 'var(--sf-muted)' }
+                                                            }
+                                                        >
+                                                            {f === 'AtRisk' ? 'Watchlist' : f}
+                                                        </button>
+                                                    )
+                                                })}
+                                            </div>
+                                        </div>
+
+                                        <div className="max-h-[372px] overflow-y-auto flex-1">
+                                            {filteredPredictiveMachines.length === 0 ? (
+                                                <div className="py-10 text-center text-xs" style={{ color: 'var(--sf-muted)' }}>
+                                                    No machines in this risk category.
+                                                </div>
+                                            ) : (
+                                                filteredPredictiveMachines.map((item, itemIdx) => {
+                                                    const tone = predictiveScoreTone(item.healthScore)
+                                                    const isBusy = schedulingWoId === item.machineId
+                                                    return (
+                                                        <div
+                                                            key={item.machineId}
+                                                            className={`px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 hover:bg-slate-500/[0.03] transition-colors ${itemIdx > 0 ? 'border-t' : ''}`}
+                                                            style={{ borderColor: 'var(--sf-border)' }}
+                                                        >
+                                                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                                                                <MiniHealthRing score={item.healthScore} size={40} />
+                                                                <div className="min-w-0 flex-1">
+                                                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                                                        <Link
+                                                                            to={`/machines/${item.machineId}`}
+                                                                            className="text-xs font-bold hover:underline inline-flex items-center gap-1 truncate"
+                                                                        >
+                                                                            <span>{item.machineName}</span>
+                                                                            <ArrowUpRight className="w-3 h-3 opacity-55 shrink-0" />
+                                                                        </Link>
+                                                                        {item.healthDelta !== null && item.healthDelta !== 0 && (
+                                                                            <span
+                                                                                className="sf-ops-num text-[10px] font-bold px-1.5 py-0.5 rounded"
+                                                                                style={{
+                                                                                    background:
+                                                                                        item.healthDelta > 0
+                                                                                            ? 'var(--sf-running-bg)'
+                                                                                            : 'var(--sf-error-bg)',
+                                                                                    color:
+                                                                                        item.healthDelta > 0
+                                                                                            ? 'var(--sf-running)'
+                                                                                            : 'var(--sf-error)',
+                                                                                }}
+                                                                            >
+                                                                                {item.healthDelta > 0
+                                                                                    ? `+${item.healthDelta}`
+                                                                                    : item.healthDelta}
+                                                                            </span>
+                                                                        )}
+                                                                        <span className="text-[10.5px] truncate" style={{ color: 'var(--sf-muted)' }}>
+                                                                            {item.productionLineName ?? 'Utility'}
+                                                                            {showingAllHalls
+                                                                                ? ` · ${shortHallPillName(item.factoryHallName)}`
+                                                                                : ''}
+                                                                        </span>
+                                                                    </div>
+                                                                    <div className="text-[11px] mt-0.5 truncate">
+                                                                        <span className="font-semibold" style={{ color: tone.fg }}>
+                                                                            {item.predictedFailureComponent}
+                                                                        </span>
+                                                                        <span style={{ color: 'var(--sf-muted)' }}>
+                                                                            {' '}· {item.primaryDriver}
+                                                                        </span>
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+
+                                                            <div className="flex items-center gap-3 shrink-0">
+                                                                <div
+                                                                    className="text-right sf-ops-num"
+                                                                    title="Estimated Remaining Useful Life (RUL) before projected maintenance or overhaul"
+                                                                >
+                                                                    <div className="text-xs font-extrabold">
+                                                                        ~{formatRul(item.remainingUsefulLifeHours)} left
+                                                                    </div>
+                                                                    <div className="text-[10px]" style={{ color: 'var(--sf-muted)' }}>
+                                                                        {item.operatingHours.toLocaleString('en-GB')}h · {item.wearPercent.toFixed(0)}% wear
+                                                                    </div>
+                                                                </div>
+
+                                                                {item.hasOpenPredictiveWorkOrder ? (
+                                                                    <Link
+                                                                        to="/maintenance"
+                                                                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[10.5px] font-bold"
+                                                                        style={{
+                                                                            background: 'var(--sf-accent-soft)',
+                                                                            borderColor: 'var(--sf-accent)',
+                                                                            color: 'var(--sf-accent)',
+                                                                        }}
+                                                                    >
+                                                                        <Wrench className="w-3 h-3" />
+                                                                        <span>Open Work Order</span>
+                                                                    </Link>
+                                                                ) : item.riskLevel !== 'Healthy' ? (
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled={isBusy}
+                                                                        onClick={() => void handleSchedulePredictiveWo(item)}
+                                                                        className="sf-no-print inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[10.5px] font-bold cursor-pointer disabled:opacity-50"
+                                                                    >
+                                                                        <Wrench className="w-3 h-3" />
+                                                                        <span>{isBusy ? 'Scheduling…' : 'Schedule WO'}</span>
+                                                                    </button>
+                                                                ) : (
+                                                                    <span
+                                                                        className="text-[10.5px] font-semibold px-2 py-1 rounded-lg"
+                                                                        style={{
+                                                                            background: 'var(--sf-running-bg)',
+                                                                            color: 'var(--sf-running)',
+                                                                        }}
+                                                                    >
+                                                                        Healthy
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                    )
+                                                })
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+                            ) : null}
+                        </section>
                     </>
                 ) : null}
 

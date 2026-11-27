@@ -12,6 +12,7 @@ export async function fetchIncidentHistory(
         includeInsights: params.includeInsights ?? true,
     }
     if (params.factoryHallId) query.factoryHallId = params.factoryHallId
+    if (params.productionLineId) query.productionLineId = params.productionLineId
     if (params.machineId) query.machineId = params.machineId
     if (params.status && params.status !== 'All') query.status = params.status
     if (params.severity && params.severity !== 'All') query.severity = params.severity

@@ -39,6 +39,7 @@ public sealed class MaintenanceController(ApplicationDbContext db, IUserContext 
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 15,
         [FromQuery] Guid? factoryHallId = null,
+        [FromQuery] Guid? productionLineId = null,
         [FromQuery] string? status = null,
         [FromQuery] string? type = null,
         [FromQuery] Guid? assignedUserId = null,
@@ -70,8 +71,14 @@ public sealed class MaintenanceController(ApplicationDbContext db, IUserContext 
             baseQuery = baseQuery.Where(w => w.Machine!.FactoryHallId == hallId);
         }
 
-        // Scoped query for status counts (after assignee / machine / type / search filters)
+        // Scoped query for status counts (after line / assignee / machine / type / search filters)
         var scopedQuery = baseQuery;
+
+        if (productionLineId.HasValue)
+        {
+            var lineId = productionLineId.Value;
+            scopedQuery = scopedQuery.Where(w => w.Machine!.ProductionLineId == lineId);
+        }
 
         if (assignedUserId.HasValue)
         {
@@ -193,6 +200,11 @@ public sealed class MaintenanceController(ApplicationDbContext db, IUserContext 
         {
             var hallId = effectiveHallId.Value;
             attentionQuery = attentionQuery.Where(m => m.FactoryHallId == hallId);
+        }
+        if (productionLineId.HasValue)
+        {
+            var lineId = productionLineId.Value;
+            attentionQuery = attentionQuery.Where(m => m.ProductionLineId == lineId);
         }
         var attentionRaw = await attentionQuery
             .OrderBy(m => m.Status == MachineStatus.Maintenance ? 0 : 1)

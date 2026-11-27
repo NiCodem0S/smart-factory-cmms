@@ -193,4 +193,49 @@ public sealed class IncidentsControllerTests
         Assert.Equal(7, page2Dto.Items.TotalCount);
         Assert.Equal(2, page2Dto.Items.Data.Count);
     }
+
+    [Fact]
+    public async Task ProductionLineFilterScopesIncidentsAndRespectsHallIsolation()
+    {
+        await using var db = CreateDb();
+        var (hallA, hallB, _, _, _) = await SeedAsync(db);
+        var lineAId = await db.ProductionLines.Select(l => l.Id).SingleAsync();
+        var lineA2 = new ProductionLine { Id = Guid.NewGuid(), Name = "Line A2", FactoryHallId = hallA };
+        var machineA2 = new Machine
+        {
+            Id = Guid.NewGuid(),
+            Name = "Laser Cutter #3",
+            Category = "Laser",
+            FactoryHallId = hallA,
+            ProductionLineId = lineA2.Id,
+            Status = MachineStatus.Warning,
+            IsActive = true
+        };
+        db.ProductionLines.Add(lineA2);
+        db.Machines.Add(machineA2);
+        db.Incidents.Add(new Incident
+        {
+            Id = Guid.NewGuid(),
+            MachineId = machineA2.Id,
+            Severity = "Warning",
+            Status = "Active",
+            Message = "Optics drift",
+            TriggeredAt = DateTime.UtcNow.AddMinutes(-2)
+        });
+        await db.SaveChangesAsync();
+
+        var superCtrl = new IncidentsController(db, new StubUserContext(UserRole.SuperAdmin, null));
+        var line2Ok = Assert.IsType<OkObjectResult>((await superCtrl.GetHistory(productionLineId: lineA2.Id)).Result);
+        var line2Dto = Assert.IsType<IncidentHistoryResponseDto>(line2Ok.Value);
+        var only = Assert.Single(line2Dto.Items.Data);
+        Assert.Equal(machineA2.Id, only.MachineId);
+        Assert.Equal("Line A2", only.ProductionLineName);
+
+        // Hall B admin querying Hall A's production line gets zero cross-hall leakage
+        var hallBCtrl = new IncidentsController(db, new StubUserContext(UserRole.HallAdmin, hallB));
+        var foreignOk = Assert.IsType<OkObjectResult>((await hallBCtrl.GetHistory(productionLineId: lineAId)).Result);
+        var foreignDto = Assert.IsType<IncidentHistoryResponseDto>(foreignOk.Value);
+        Assert.Empty(foreignDto.Items.Data);
+        Assert.Equal(0, foreignDto.Summary.Total);
+    }
 }

@@ -81,6 +81,7 @@ export interface FetchMaintenanceParams {
     page?: number
     pageSize?: number
     factoryHallId?: string | null
+    productionLineId?: string | null
     status?: WorkOrderStatusFilter
     type?: WorkOrderType | 'All'
     assignedUserId?: string | null

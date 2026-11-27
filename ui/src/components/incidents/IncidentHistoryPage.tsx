@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import ReactDOM from 'react-dom'
+import { useSearchParams } from 'react-router-dom'
 import {
     Activity,
     Building2,
@@ -10,6 +11,7 @@ import {
     ChevronLeft,
     ChevronRight,
     Database,
+    Factory,
     Flame,
     Menu,
     Moon,
@@ -25,6 +27,7 @@ import { useFactory } from '../../context/FactoryContext'
 import { NavigationContext } from '../../context/NavigationContext'
 import { dispatchDashboardWorkOrder } from '../../services/dashboardService'
 import { fetchIncidentHistory, updateIncidentStatus } from '../../services/incidentsService'
+import { fetchLinesByHallId } from '../../services/productionLinesService'
 import { simulationError } from '../../services/simulationService'
 import type {
     IncidentActivityBucket,
@@ -35,6 +38,7 @@ import type {
     IncidentStatus,
     IncidentStatusFilter,
 } from '../../types/incident'
+import type { ProductionLineDto } from '../../types/production'
 import { telemetryTimestamp } from '../../utils/telemetrySeries'
 import Select from '../common/Select'
 import { formatRelativeTime, shortHallPillName } from '../live_dashboard/operations/operationsHelpers'
@@ -85,6 +89,7 @@ function formatRowTime(timestampUtc: string, nowMs: number): string {
 }
 
 export default function IncidentHistoryPage() {
+    const [searchParams, setSearchParams] = useSearchParams()
     const { user } = useAuth()
     const { halls, selectedHallId, setSelectedHallId, isLoadingHalls } = useFactory()
     const navigation = useContext(NavigationContext)
@@ -98,6 +103,9 @@ export default function IncidentHistoryPage() {
     const [range, setRange] = useState<IncidentRange>('7d')
     const [statusFilter, setStatusFilter] = useState<IncidentStatusFilter>('All')
     const [severityFilter, setSeverityFilter] = useState<IncidentSeverity | 'All'>('All')
+    const [lineFilter, setLineFilter] = useState<string | null>(() => searchParams.get('lineId'))
+    const [lines, setLines] = useState<ProductionLineDto[]>([])
+    const [lineMenuOpen, setLineMenuOpen] = useState(false)
     const [machineFilter, setMachineFilter] = useState<{ id: string; name: string } | null>(null)
     const [searchInput, setSearchInput] = useState('')
     const [debouncedSearch, setDebouncedSearch] = useState('')
@@ -121,6 +129,7 @@ export default function IncidentHistoryPage() {
     const rangeChangeRef = useRef(false)
     const lastInsightsKeyRef = useRef<string | null>(null)
     const rangeDropdownRef = useRef<HTMLDivElement>(null)
+    const lineDropdownRef = useRef<HTMLDivElement>(null)
 
     const showToast = (message: string) => {
         setToast(message)
@@ -151,16 +160,45 @@ export default function IncidentHistoryPage() {
         return () => window.clearTimeout(timer)
     }, [searchInput])
 
-    // Close range dropdown on outside click or Escape
+    // Sync line filter & hall scope from URL query parameters (?lineId=...&hallId=...)
+    const urlLineId = searchParams.get('lineId')
+    const urlHallId = searchParams.get('hallId')
     useEffect(() => {
-        if (!rangeMenuOpen) return
+        setLineFilter(urlLineId)
+        if (isSuperAdmin && urlHallId && selectedHallId && selectedHallId !== urlHallId) {
+            setSelectedHallId(urlHallId)
+        }
+    }, [urlLineId, urlHallId, isSuperAdmin, selectedHallId, setSelectedHallId])
+
+    // Load available production lines for the current hall scope
+    useEffect(() => {
+        const controller = new AbortController()
+        void fetchLinesByHallId(isSuperAdmin ? selectedHallId : null, controller.signal)
+            .then(res => {
+                if (!controller.signal.aborted) setLines(res)
+            })
+            .catch(() => {
+                if (!controller.signal.aborted) setLines([])
+            })
+        return () => controller.abort()
+    }, [isSuperAdmin, selectedHallId])
+
+    // Close range & line dropdowns on outside click or Escape
+    useEffect(() => {
+        if (!rangeMenuOpen && !lineMenuOpen) return
         const handleOutside = (e: MouseEvent) => {
             if (rangeDropdownRef.current && !rangeDropdownRef.current.contains(e.target as Node)) {
                 setRangeMenuOpen(false)
             }
+            if (lineDropdownRef.current && !lineDropdownRef.current.contains(e.target as Node)) {
+                setLineMenuOpen(false)
+            }
         }
         const handleKey = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') setRangeMenuOpen(false)
+            if (e.key === 'Escape') {
+                setRangeMenuOpen(false)
+                setLineMenuOpen(false)
+            }
         }
         document.addEventListener('mousedown', handleOutside)
         document.addEventListener('keydown', handleKey)
@@ -168,7 +206,7 @@ export default function IncidentHistoryPage() {
             document.removeEventListener('mousedown', handleOutside)
             document.removeEventListener('keydown', handleKey)
         }
-    }, [rangeMenuOpen])
+    }, [rangeMenuOpen, lineMenuOpen])
 
     // Cleanup timers on unmount
     useEffect(() => {
@@ -209,17 +247,49 @@ export default function IncidentHistoryPage() {
         return () => window.removeEventListener('keydown', onKey)
     }, [allRangeConfirmOpen])
 
-    // Reset page and machine filter on hall switch
-    const handleHallChange = (hallId: string | null) => {
-        setSelectedHallId(hallId)
+    const applyLineFilter = (nextLineId: string | null) => {
+        setLineFilter(nextLineId)
+        setLineMenuOpen(false)
         setMachineFilter(null)
         setPage(1)
+        setSearchParams(
+            prev => {
+                const next = new URLSearchParams(prev)
+                if (nextLineId) {
+                    next.set('lineId', nextLineId)
+                } else {
+                    next.delete('lineId')
+                    next.delete('hallId')
+                }
+                return next
+            },
+            { replace: true },
+        )
+    }
+
+    // Reset page, line filter and machine filter on hall switch
+    const handleHallChange = (hallId: string | null) => {
+        setSelectedHallId(hallId)
+        setLineFilter(null)
+        setMachineFilter(null)
+        setPage(1)
+        if (searchParams.has('lineId') || searchParams.has('hallId')) {
+            setSearchParams(
+                prev => {
+                    const next = new URLSearchParams(prev)
+                    next.delete('lineId')
+                    next.delete('hallId')
+                    return next
+                },
+                { replace: true },
+            )
+        }
     }
 
     const loadHistory = useCallback(
         async (signal?: AbortSignal, silent = false, forceInsights = false) => {
             const startedAt = Date.now()
-            const insightsKey = `${isSuperAdmin ? selectedHallId ?? 'all' : 'scoped'}|${range}`
+            const insightsKey = `${isSuperAdmin ? selectedHallId ?? 'all' : 'scoped'}|${lineFilter ?? 'all'}|${range}`
             const shouldFetchInsights = forceInsights || lastInsightsKeyRef.current !== insightsKey
 
             if (silent) setRefreshing(true)
@@ -230,6 +300,7 @@ export default function IncidentHistoryPage() {
                         page,
                         pageSize: PAGE_SIZE,
                         factoryHallId: isSuperAdmin ? selectedHallId : null,
+                        productionLineId: lineFilter,
                         machineId: machineFilter?.id ?? null,
                         status: statusFilter,
                         severity: severityFilter,
@@ -273,7 +344,7 @@ export default function IncidentHistoryPage() {
                 }
             }
         },
-        [page, isSuperAdmin, selectedHallId, machineFilter?.id, statusFilter, severityFilter, range, debouncedSearch],
+        [page, isSuperAdmin, selectedHallId, lineFilter, machineFilter?.id, statusFilter, severityFilter, range, debouncedSearch],
     )
 
     useEffect(() => {
@@ -783,6 +854,80 @@ export default function IncidentHistoryPage() {
                                                             }}
                                                         >
                                                             <span>{opt.dropdownLabel}</span>
+                                                            {selected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                                                        </button>
+                                                    )
+                                                })}
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    {/* Production Line dropdown filter */}
+                                    <div className="relative" ref={lineDropdownRef}>
+                                        <button
+                                            type="button"
+                                            onClick={() => setLineMenuOpen(open => !open)}
+                                            aria-haspopup="listbox"
+                                            aria-expanded={lineMenuOpen}
+                                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition-colors"
+                                            style={{
+                                                background: lineFilter ? 'var(--sf-accent-soft)' : 'var(--sf-surface-2)',
+                                                borderColor: lineFilter || lineMenuOpen ? 'var(--sf-accent)' : 'var(--sf-border)',
+                                                color: lineFilter ? 'var(--sf-accent)' : 'var(--sf-text)',
+                                            }}
+                                        >
+                                            <Factory className="w-3.5 h-3.5 shrink-0" style={{ color: lineFilter ? 'var(--sf-accent)' : 'var(--sf-muted)' }} />
+                                            <span className="truncate max-w-[160px]">
+                                                {lineFilter
+                                                    ? lines.find(l => l.id === lineFilter)?.name ?? 'Production Line'
+                                                    : 'All Lines'}
+                                            </span>
+                                            <ChevronDown
+                                                className={`w-3.5 h-3.5 transition-transform ${lineMenuOpen ? 'rotate-180' : ''}`}
+                                                style={{ color: lineFilter ? 'var(--sf-accent)' : 'var(--sf-muted)' }}
+                                            />
+                                        </button>
+
+                                        {lineMenuOpen && (
+                                            <div
+                                                role="listbox"
+                                                aria-label="Filter by production line"
+                                                className="absolute left-0 mt-1.5 w-60 max-h-64 overflow-y-auto rounded-xl border shadow-xl p-1 z-30"
+                                                style={{
+                                                    background: 'var(--sf-surface)',
+                                                    borderColor: 'var(--sf-border-strong)',
+                                                }}
+                                            >
+                                                <button
+                                                    type="button"
+                                                    role="option"
+                                                    aria-selected={!lineFilter}
+                                                    onClick={() => applyLineFilter(null)}
+                                                    className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors"
+                                                    style={{
+                                                        background: !lineFilter ? 'var(--sf-accent-soft)' : 'transparent',
+                                                        color: !lineFilter ? 'var(--sf-accent)' : 'var(--sf-text)',
+                                                    }}
+                                                >
+                                                    <span>All Lines</span>
+                                                    {!lineFilter && <Check className="w-3.5 h-3.5 shrink-0" />}
+                                                </button>
+                                                {lines.map(line => {
+                                                    const selected = lineFilter === line.id
+                                                    return (
+                                                        <button
+                                                            key={line.id}
+                                                            type="button"
+                                                            role="option"
+                                                            aria-selected={selected}
+                                                            onClick={() => applyLineFilter(line.id)}
+                                                            className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors text-left"
+                                                            style={{
+                                                                background: selected ? 'var(--sf-accent-soft)' : 'transparent',
+                                                                color: selected ? 'var(--sf-accent)' : 'var(--sf-text)',
+                                                            }}
+                                                        >
+                                                            <span className="truncate">{line.name}</span>
                                                             {selected && <Check className="w-3.5 h-3.5 shrink-0" />}
                                                         </button>
                                                     )

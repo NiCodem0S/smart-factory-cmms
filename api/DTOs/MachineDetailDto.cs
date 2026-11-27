@@ -36,6 +36,9 @@ namespace SmartFactoryCMMS.Api.DTOs
         // Aggregated data
         public int TotalWorkOrders { get; set; }
         public int OpenWorkOrders { get; set; }
+        public double? MtbfHours { get; set; }
+        public int FailureCount { get; set; }
+        public double? ScrapRatePercent { get; set; }
         public List<TelemetryReadDto> LatestTelemetry { get; set; } = new List<TelemetryReadDto>();  // Last 10
         public List<IncidentDto> RecentIncidents { get; set; } = new List<IncidentDto>();  // Last 5
         public List<AlertDto> ActiveAlerts { get; set; } = new List<AlertDto>();  // Active only

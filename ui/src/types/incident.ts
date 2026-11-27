@@ -59,6 +59,7 @@ export interface FetchIncidentsParams {
     page?: number
     pageSize?: number
     factoryHallId?: string | null
+    productionLineId?: string | null
     machineId?: string | null
     status?: IncidentStatusFilter
     severity?: IncidentSeverity | 'All'

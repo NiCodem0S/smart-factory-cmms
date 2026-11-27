@@ -58,6 +58,9 @@ export interface MachineDetailDto {
 	// Aggregated data
 	totalWorkOrders: number
 	openWorkOrders: number
+	mtbfHours?: number | null
+	failureCount?: number
+	scrapRatePercent?: number | null
 	latestTelemetry: TelemetryReadDto[]
 	recentIncidents: IncidentDto[]
 	activeAlerts: AlertDto[]

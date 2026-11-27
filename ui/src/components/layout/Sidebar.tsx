@@ -1,4 +1,4 @@
-import { X, LayoutDashboard, Factory, Cpu, AlertTriangle, Wrench, BarChart3, Zap, Settings, LogOut } from 'lucide-react'
+import { X, LayoutDashboard, Factory, Cpu, AlertTriangle, Wrench, BarChart3, Zap, Settings, LogOut, CalendarClock, Users } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { NavLink, Link } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
@@ -167,15 +167,41 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
                         <BarChart3 className="w-4 h-4 mr-3 shrink-0" />
                         <span>Analytics & Reports</span>
                     </NavLink>
-                    <a href="#" className="flex items-center px-6 py-2.5 text-slate-300 hover:bg-slate-800 hover:text-white transition-colors text-sm font-medium">
-                        <Zap className="w-4 h-4 mr-3 shrink-0 text-slate-400" />
-                        <span>Energy Hub</span>
-                    </a>
+                    <NavLink
+                        to="/planning"
+                        onClick={close}
+                        className={({ isActive }) =>
+                            `flex items-center px-6 py-2.5 text-sm font-semibold transition-colors ${
+                                isActive
+                                    ? 'bg-blue-600/10 text-blue-400 border-r-4 border-blue-500'
+                                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                            }`
+                        }
+                    >
+                        <CalendarClock className="w-4 h-4 mr-3 shrink-0" />
+                        <span>Products & Shifts</span>
+                    </NavLink>
 
                     {/* SECTION 3: SYSTEM */}
                     <div className="px-6 text-[10px] font-bold text-slate-500 uppercase tracking-wider mt-6 mb-2">
                         SYSTEM
                     </div>
+                    {(user?.role === 'SuperAdmin' || user?.role === 'HallAdmin') && (
+                        <NavLink
+                            to="/team"
+                            onClick={close}
+                            className={({ isActive }) =>
+                                `flex items-center px-6 py-2.5 text-sm font-semibold transition-colors ${
+                                    isActive
+                                        ? 'bg-blue-600/10 text-blue-400 border-r-4 border-blue-500'
+                                        : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                                }`
+                            }
+                        >
+                            <Users className="w-4 h-4 mr-3 shrink-0" />
+                            <span>Team & Access</span>
+                        </NavLink>
+                    )}
                     <a href="#" className="flex items-center px-6 py-2.5 text-slate-300 hover:bg-slate-800 hover:text-white transition-colors text-sm font-medium">
                         <Settings className="w-4 h-4 mr-3 shrink-0 text-slate-400" />
                         <span>Settings</span>

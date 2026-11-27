@@ -32,12 +32,16 @@ import SimulationProperties from "../simulation/SimulationProperties";
 import SimulationCondition from "../simulation/SimulationCondition";
 import StatusBadge from "../common/StatusBadge";
 import { CreateAlertThresholdsDto, DeviceKeyResponseDto, MachineDetailDto } from "../../types/machine";
-import { useMemo, useState, useEffect, useRef } from "react";
+import { useMemo, useState, useEffect, useRef, useCallback } from "react";
 import AddMachineModal from "./AddMachineModal";
 import { useAuth } from "../../context/AuthContext";
 import { apiClient } from "../../services/apiClient";
+import { dispatchDashboardWorkOrder } from "../../services/dashboardService";
 import { rotateMachineDeviceKey } from "../../services/machineService";
+import { fetchMachinePredictiveHealth } from "../../services/predictiveService";
 import { simulationError as formatApiError, simulationService } from "../../services/simulationService";
+import type { PredictiveMachineItem } from "../../types/predictive";
+import { exportMachineDetailsPdf } from "../../utils/machineReportPdf";
 
 const ORDER_LABELS: Record<number, string> = {
     1: "st",
@@ -129,14 +133,41 @@ export default function MachineDetails() {
     const [rotatingKey, setRotatingKey] = useState(false);
     const [togglingMaint, setTogglingMaint] = useState(false);
     const [copiedField, setCopiedField] = useState<"key" | "curl" | null>(null);
+    const [predictive, setPredictive] = useState<PredictiveMachineItem | null>(null);
+    const [loadingPredictive, setLoadingPredictive] = useState(false);
+    const [schedulingPredictiveWo, setSchedulingPredictiveWo] = useState(false);
+    const [exportingPdf, setExportingPdf] = useState(false);
+
+    const loadPredictive = useCallback(async (signal?: AbortSignal) => {
+        if (!id) return;
+        setLoadingPredictive(true);
+        try {
+            const res = await fetchMachinePredictiveHealth(id, signal);
+            if (!signal?.aborted) setPredictive(res);
+        } catch {
+            // Keep UI resilient if predictive endpoint is unavailable
+        } finally {
+            if (!signal?.aborted) setLoadingPredictive(false);
+        }
+    }, [id]);
+
+    useEffect(() => {
+        setPredictive(null);
+        const controller = new AbortController();
+        void loadPredictive(controller.signal);
+        return () => controller.abort();
+    }, [loadPredictive]);
 
     const observedStatus = useRef<string | undefined>(undefined);
     useEffect(() => {
         if (!displayStatus || !id || isModalOpen) return;
         const key = `${id}/${displayStatus}`;
-        if (observedStatus.current !== undefined && observedStatus.current !== key) void refetch(undefined, true);
+        if (observedStatus.current !== undefined && observedStatus.current !== key) {
+            void refetch(undefined, true);
+            void loadPredictive();
+        }
         observedStatus.current = key;
-    }, [id, displayStatus, isModalOpen, refetch]);
+    }, [id, displayStatus, isModalOpen, refetch, loadPredictive]);
 
     const [tempWarning, setTempWarning] = useState<number | string>(70);
     const [tempCritical, setTempCritical] = useState<number | string>(85);
@@ -205,11 +236,69 @@ export default function MachineDetails() {
 
     const handleSuccess = () => {
         refetch();
+        void loadPredictive();
         if (!isRealDevice) void refreshSimulation();
         setSuccessMessage("Machine updated successfully!");
         setTimeout(() => {
             setSuccessMessage(null);
         }, 4000);
+    };
+
+    const handleExportPdf = () => {
+        if (!machine) return;
+        setExportingPdf(true);
+        setDeviceActionError(null);
+        try {
+            const fileName = exportMachineDetailsPdf({
+                machine,
+                displayStatus: displayStatus ?? machine.status,
+                temperature: currentTelemetry?.temperature,
+                vibration: currentTelemetry?.vibration,
+                powerLoadKw: currentTelemetry?.powerLoadKw,
+                networkLatencyMs:
+                    currentTelemetry && "networkLatencyMs" in currentTelemetry
+                        ? currentTelemetry.networkLatencyMs
+                        : null,
+                continuousOperationLabel: formatUpTime(
+                    machine.lastStatusChangedAt,
+                    displayStatus ?? machine.status
+                ),
+                totalOperatingHoursLabel: getTotalOperatingHours(machine),
+                totalProducedCount: activeLiveState?.totalProduced ?? machine.totalProduced,
+                predictive,
+                staticProperties: parsedProperties,
+            });
+            setSuccessMessage(`Exported ${fileName}`);
+            setTimeout(() => setSuccessMessage(null), 4000);
+        } catch (err) {
+            setDeviceActionError(err instanceof Error ? err.message : "Failed to generate PDF report.");
+        } finally {
+            setExportingPdf(false);
+        }
+    };
+
+    const handleSchedulePredictiveWo = async () => {
+        if (!machine || !predictive) return;
+        setSchedulingPredictiveWo(true);
+        setDeviceActionError(null);
+        try {
+            const rulLabel =
+                predictive.remainingUsefulLifeHours >= 240
+                    ? `${Math.round(predictive.remainingUsefulLifeHours / 24)}d`
+                    : `${predictive.remainingUsefulLifeHours}h`;
+            const created = await dispatchDashboardWorkOrder(
+                machine.id,
+                `Predictive Service: ${predictive.predictedFailureComponent} (Health ${predictive.healthScore}/100, RUL ~${rulLabel})`,
+                predictive.riskLevel === "Critical" ? "Critical" : "Predictive"
+            );
+            setSuccessMessage(`Scheduled ${created.ticketNumber} for ${machine.name}`);
+            setTimeout(() => setSuccessMessage(null), 4500);
+            await loadPredictive();
+        } catch (err) {
+            setDeviceActionError(formatApiError(err));
+        } finally {
+            setSchedulingPredictiveWo(false);
+        }
     };
 
     const handleRotateKey = async () => {
@@ -315,9 +404,18 @@ export default function MachineDetails() {
                 }
                 rightContent={
                     <>
-                        <button className="flex items-center px-4 py-2 border border-slate-300 rounded-lg text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors shadow-sm gap-2">
-                            <FileText className="w-4 h-4 text-slate-500" />
-                            <span>Export PDF</span>
+                        <button
+                            type="button"
+                            disabled={!machine || exportingPdf}
+                            onClick={handleExportPdf}
+                            className="flex items-center px-4 py-2 border border-slate-300 rounded-lg text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors shadow-sm gap-2 cursor-pointer disabled:opacity-50"
+                        >
+                            {exportingPdf ? (
+                                <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                            ) : (
+                                <FileText className="w-4 h-4 text-slate-500" />
+                            )}
+                            <span>{exportingPdf ? "Exporting…" : "Export PDF"}</span>
                         </button>
                         <button
                             disabled={!canManage}
@@ -436,7 +534,13 @@ export default function MachineDetails() {
                                     }
                                     connectionStatus={connectionStatus}
                                 />
-                                {!isRealDevice && <SimulationCondition machine={live} />}
+                                <SimulationCondition
+                                    machine={live}
+                                    predictive={predictive}
+                                    loadingPredictive={loadingPredictive}
+                                    schedulingWo={schedulingPredictiveWo}
+                                    onScheduleWo={() => void handleSchedulePredictiveWo()}
+                                />
 
                                 <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
                                     <div className="p-6 border-b border-slate-100">
@@ -676,14 +780,50 @@ export default function MachineDetails() {
                                                     </span>
                                                 </span>
                                             </div>
-                                            <span className="text-sm font-bold text-slate-800 font-mono">—</span>
+                                            <span
+                                                className="text-sm font-bold text-slate-800 font-mono"
+                                                title={
+                                                    machine.mtbfHours != null
+                                                        ? (machine.failureCount ?? 0) > 0
+                                                            ? `Based on ${machine.failureCount} critical failure ${machine.failureCount === 1 ? "episode" : "episodes"} across operating hours`
+                                                            : "0 critical failures recorded across operating hours"
+                                                        : "Insufficient operating history"
+                                                }
+                                            >
+                                                {machine.mtbfHours != null
+                                                    ? `${(machine.failureCount ?? 0) === 0 ? ">" : ""}${
+                                                          machine.mtbfHours >= 100
+                                                              ? Math.round(machine.mtbfHours).toLocaleString("en-GB")
+                                                              : machine.mtbfHours.toFixed(1)
+                                                      }h`
+                                                    : "—"}
+                                            </span>
                                         </div>
                                         <div className="flex justify-between items-center">
                                             <div className="flex items-center gap-2 text-sm font-medium text-slate-600">
                                                 <TrendingDown className="w-4 h-4 text-red-500 shrink-0" />
                                                 <span>Scrap Rate</span>
                                             </div>
-                                            <span className="text-sm font-bold text-red-500 font-mono">—</span>
+                                            <span
+                                                className={`text-sm font-bold font-mono ${
+                                                    machine.scrapRatePercent == null
+                                                        ? "text-slate-400"
+                                                        : machine.scrapRatePercent >= 3
+                                                          ? "text-red-600"
+                                                          : machine.scrapRatePercent >= 1
+                                                            ? "text-amber-600"
+                                                            : "text-emerald-600"
+                                                }`}
+                                                title={
+                                                    machine.scrapRatePercent != null
+                                                        ? "Defective parts divided by total logged production output"
+                                                        : "No shift production logs recorded for this machine"
+                                                }
+                                            >
+                                                {machine.scrapRatePercent != null
+                                                    ? `${machine.scrapRatePercent.toFixed(2)}%`
+                                                    : "—"}
+                                            </span>
                                         </div>
                                         <div className="flex justify-between items-center">
                                             <div className="flex items-center gap-2 text-sm font-medium text-slate-600">

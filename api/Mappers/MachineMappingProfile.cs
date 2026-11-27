@@ -34,6 +34,9 @@ namespace SmartFactoryCMMS.Api.Mappers
             // Machine → MachineDetailDto (for details page)
             CreateMap<Machine, MachineDetailDto>()
                 .ForMember(props => props.DeviceKey, confg => confg.Ignore())
+                .ForMember(props => props.MtbfHours, confg => confg.Ignore())
+                .ForMember(props => props.FailureCount, confg => confg.Ignore())
+                .ForMember(props => props.ScrapRatePercent, confg => confg.Ignore())
                 .ForMember(props => props.TotalWorkOrders,
                     confg => confg.MapFrom(src => src.WorkOrders.Count))
                 .ForMember(props => props.OpenWorkOrders,

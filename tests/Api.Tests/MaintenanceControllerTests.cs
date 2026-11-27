@@ -127,4 +127,49 @@ public sealed class MaintenanceControllerTests
         Assert.IsType<NoContentResult>(delRes);
         Assert.Null(await db.WorkOrders.FindAsync(created.Id));
     }
+
+    [Fact]
+    public async Task ProductionLineFilterScopesWorkOrdersSummaryAndAttentionMachines()
+    {
+        await using var db = CreateDb();
+        var (hallA, _, machineA, _, _) = await SeedAsync(db);
+        var line1 = new ProductionLine { Id = Guid.NewGuid(), Name = "Line 1", FactoryHallId = hallA };
+        var line2 = new ProductionLine { Id = Guid.NewGuid(), Name = "Line 2", FactoryHallId = hallA };
+        var machineA2 = new Machine
+        {
+            Id = Guid.NewGuid(),
+            Name = "Robot Welder #2",
+            Category = "Welding",
+            FactoryHallId = hallA,
+            ProductionLineId = line2.Id,
+            Status = MachineStatus.Error,
+            IsActive = true
+        };
+        var mA = await db.Machines.SingleAsync(m => m.Id == machineA);
+        mA.ProductionLineId = line1.Id;
+
+        db.ProductionLines.AddRange(line1, line2);
+        db.Machines.Add(machineA2);
+        db.WorkOrders.Add(new WorkOrder
+        {
+            Id = Guid.NewGuid(),
+            TicketNumber = "WO-L2-1",
+            MachineId = machineA2.Id,
+            Title = "Torch calibration",
+            Type = "Critical",
+            Status = "Open",
+            CreatedAt = DateTime.UtcNow.AddHours(-1)
+        });
+        await db.SaveChangesAsync();
+
+        var ctrl = new MaintenanceController(db, new StubUserContext(UserRole.SuperAdmin, null));
+        var res = Assert.IsType<OkObjectResult>((await ctrl.GetOverview(productionLineId: line2.Id)).Result);
+        var dto = Assert.IsType<MaintenanceOverviewDto>(res.Value);
+
+        var wo = Assert.Single(dto.Items.Data);
+        Assert.Equal("WO-L2-1", wo.TicketNumber);
+        Assert.Equal(1, dto.Summary.Total);
+        var attn = Assert.Single(dto.AttentionMachines);
+        Assert.Equal(machineA2.Id, attn.MachineId);
+    }
 }

@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
     Activity,
     Building2,
@@ -9,6 +10,7 @@ import {
     ChevronLeft,
     ChevronRight,
     Cpu,
+    Factory,
     Kanban,
     List,
     Menu,
@@ -31,6 +33,7 @@ import {
     fetchMaintenanceOverview,
     patchMaintenanceWorkOrder,
 } from '../../services/maintenanceService'
+import { fetchLinesByHallId } from '../../services/productionLinesService'
 import { simulationError, simulationService } from '../../services/simulationService'
 import type {
     MaintenanceAttentionMachine,
@@ -42,6 +45,7 @@ import type {
     WorkOrderStatusFilter,
     WorkOrderType,
 } from '../../types/maintenance'
+import type { ProductionLineDto } from '../../types/production'
 import { telemetryTimestamp } from '../../utils/telemetrySeries'
 import Select from '../common/Select'
 import {
@@ -119,6 +123,7 @@ const RESOLVED_WINDOW_OPTIONS: { value: ResolvedWindow; label: string }[] = [
 ]
 
 export default function MaintenancePage() {
+    const [searchParams, setSearchParams] = useSearchParams()
     const { user } = useAuth()
     const { halls, selectedHallId, setSelectedHallId, isLoadingHalls } = useFactory()
     const navigation = useContext(NavigationContext)
@@ -136,6 +141,9 @@ export default function MaintenancePage() {
     const [quickFilter, setQuickFilter] = useState<'none' | 'critical' | 'overdue' | 'today'>('none')
     const [listStatusFilter, setListStatusFilter] = useState<WorkOrderStatusFilter>('All')
     const [typeFilter, setTypeFilter] = useState<WorkOrderType | 'All'>('All')
+    const [lineFilter, setLineFilter] = useState<string | null>(() => searchParams.get('lineId'))
+    const [lines, setLines] = useState<ProductionLineDto[]>([])
+    const [lineMenuOpen, setLineMenuOpen] = useState(false)
     const [assigneeFilter, setAssigneeFilter] = useState<string | null>(null)
     const [resolvedRange, setResolvedRange] = useState<ResolvedWindow>('7d')
     const [searchInput, setSearchInput] = useState('')
@@ -162,6 +170,7 @@ export default function MaintenancePage() {
     const toastTimerRef = useRef<number | null>(null)
     const serviceMenuRef = useRef<HTMLDivElement>(null)
     const assigneeMenuRef = useRef<HTMLDivElement>(null)
+    const lineMenuRef = useRef<HTMLDivElement>(null)
 
     const showToast = (message: string) => {
         setToast(message)
@@ -190,6 +199,27 @@ export default function MaintenancePage() {
         return () => window.clearTimeout(timer)
     }, [searchInput])
 
+    const urlLineId = searchParams.get('lineId')
+    const urlHallId = searchParams.get('hallId')
+    useEffect(() => {
+        setLineFilter(urlLineId)
+        if (isSuperAdmin && urlHallId && selectedHallId && selectedHallId !== urlHallId) {
+            setSelectedHallId(urlHallId)
+        }
+    }, [urlLineId, urlHallId, isSuperAdmin, selectedHallId, setSelectedHallId])
+
+    useEffect(() => {
+        const controller = new AbortController()
+        void fetchLinesByHallId(isSuperAdmin ? selectedHallId : null, controller.signal)
+            .then(res => {
+                if (!controller.signal.aborted) setLines(res)
+            })
+            .catch(() => {
+                if (!controller.signal.aborted) setLines([])
+            })
+        return () => controller.abort()
+    }, [isSuperAdmin, selectedHallId])
+
     useEffect(() => {
         const onOutside = (e: MouseEvent) => {
             if (serviceMenuRef.current && !serviceMenuRef.current.contains(e.target as Node)) {
@@ -198,11 +228,15 @@ export default function MaintenancePage() {
             if (assigneeMenuRef.current && !assigneeMenuRef.current.contains(e.target as Node)) {
                 setAssigneeMenuOpen(false)
             }
+            if (lineMenuRef.current && !lineMenuRef.current.contains(e.target as Node)) {
+                setLineMenuOpen(false)
+            }
         }
         const onKey = (e: KeyboardEvent) => {
             if (e.key === 'Escape') {
                 setServiceMenuOpen(false)
                 setAssigneeMenuOpen(false)
+                setLineMenuOpen(false)
             }
         }
         document.addEventListener('mousedown', onOutside)
@@ -219,10 +253,41 @@ export default function MaintenancePage() {
         }
     }, [])
 
+    const applyLineFilter = (nextLineId: string | null) => {
+        setLineFilter(nextLineId)
+        setLineMenuOpen(false)
+        setPage(1)
+        setSearchParams(
+            prev => {
+                const next = new URLSearchParams(prev)
+                if (nextLineId) {
+                    next.set('lineId', nextLineId)
+                } else {
+                    next.delete('lineId')
+                    next.delete('hallId')
+                }
+                return next
+            },
+            { replace: true },
+        )
+    }
+
     const handleHallChange = (hallId: string | null) => {
         setSelectedHallId(hallId)
+        setLineFilter(null)
         setAssigneeFilter(null)
         setPage(1)
+        if (searchParams.has('lineId') || searchParams.has('hallId')) {
+            setSearchParams(
+                prev => {
+                    const next = new URLSearchParams(prev)
+                    next.delete('lineId')
+                    next.delete('hallId')
+                    return next
+                },
+                { replace: true },
+            )
+        }
     }
 
     const effectivePageSize = viewMode === 'board' ? 100 : 15
@@ -247,6 +312,7 @@ export default function MaintenancePage() {
                         page: viewMode === 'board' ? 1 : page,
                         pageSize: effectivePageSize,
                         factoryHallId: isSuperAdmin ? selectedHallId : null,
+                        productionLineId: lineFilter,
                         status: effectiveStatus,
                         type: effectiveType,
                         assignedUserId: assigneeFilter,
@@ -277,6 +343,7 @@ export default function MaintenancePage() {
             effectivePageSize,
             isSuperAdmin,
             selectedHallId,
+            lineFilter,
             effectiveStatus,
             effectiveType,
             assigneeFilter,
@@ -825,8 +892,81 @@ export default function MaintenancePage() {
                                 )}
                             </div>
 
-                            {/* Right: Compact Assignee dropdown + Search + Board/List toggle */}
+                            {/* Right: Compact Line + Assignee dropdowns + Search + Board/List toggle */}
                             <div className="flex items-center flex-wrap gap-2">
+                                {/* Production Line filter dropdown */}
+                                <div className="relative" ref={lineMenuRef}>
+                                    <button
+                                        type="button"
+                                        onClick={() => setLineMenuOpen(open => !open)}
+                                        aria-haspopup="listbox"
+                                        aria-expanded={lineMenuOpen}
+                                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition-colors"
+                                        style={{
+                                            background: lineFilter ? 'var(--sf-accent-soft)' : 'var(--sf-surface)',
+                                            borderColor: lineFilter || lineMenuOpen ? 'var(--sf-accent)' : 'var(--sf-border)',
+                                            color: lineFilter ? 'var(--sf-accent)' : 'var(--sf-text-2)',
+                                        }}
+                                    >
+                                        <Factory className="w-3.5 h-3.5 shrink-0" />
+                                        <span className="truncate max-w-[150px]">
+                                            {lineFilter
+                                                ? lines.find(l => l.id === lineFilter)?.name ?? 'Production Line'
+                                                : 'All Lines'}
+                                        </span>
+                                        <ChevronDown
+                                            className={`w-3.5 h-3.5 transition-transform ${lineMenuOpen ? 'rotate-180' : ''}`}
+                                        />
+                                    </button>
+
+                                    {lineMenuOpen && (
+                                        <div
+                                            role="listbox"
+                                            aria-label="Filter by production line"
+                                            className="absolute right-0 mt-1.5 w-60 max-h-64 overflow-y-auto rounded-xl border shadow-xl p-1 z-30"
+                                            style={{
+                                                background: 'var(--sf-surface)',
+                                                borderColor: 'var(--sf-border-strong)',
+                                            }}
+                                        >
+                                            <button
+                                                type="button"
+                                                role="option"
+                                                aria-selected={!lineFilter}
+                                                onClick={() => applyLineFilter(null)}
+                                                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer"
+                                                style={{
+                                                    background: !lineFilter ? 'var(--sf-accent-soft)' : 'transparent',
+                                                    color: !lineFilter ? 'var(--sf-accent)' : 'var(--sf-text)',
+                                                }}
+                                            >
+                                                <span>All Lines</span>
+                                                {!lineFilter && <Check className="w-3.5 h-3.5 shrink-0" />}
+                                            </button>
+                                            {lines.map(line => {
+                                                const active = lineFilter === line.id
+                                                return (
+                                                    <button
+                                                        key={line.id}
+                                                        type="button"
+                                                        role="option"
+                                                        aria-selected={active}
+                                                        onClick={() => applyLineFilter(line.id)}
+                                                        className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer text-left"
+                                                        style={{
+                                                            background: active ? 'var(--sf-accent-soft)' : 'transparent',
+                                                            color: active ? 'var(--sf-accent)' : 'var(--sf-text)',
+                                                        }}
+                                                    >
+                                                        <span className="truncate">{line.name}</span>
+                                                        {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                                                    </button>
+                                                )
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
+
                                 {/* Assignee filter dropdown */}
                                 <div className="relative" ref={assigneeMenuRef}>
                                     <button

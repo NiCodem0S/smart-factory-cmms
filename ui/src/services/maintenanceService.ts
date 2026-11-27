@@ -18,6 +18,7 @@ export async function fetchMaintenanceOverview(
         resolvedRange: params.resolvedRange ?? '7d',
     }
     if (params.factoryHallId) query.factoryHallId = params.factoryHallId
+    if (params.productionLineId) query.productionLineId = params.productionLineId
     if (params.status && params.status !== 'All') query.status = params.status
     if (params.type && params.type !== 'All') query.type = params.type
     if (params.assignedUserId) query.assignedUserId = params.assignedUserId

@@ -1,25 +1,21 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
     Activity,
     AlertTriangle,
     ArrowLeft,
     ArrowUpRight,
-    ChevronRight,
-    Factory,
-    Gauge,
+    Building2,
     Loader2,
     Menu,
     Moon,
-    PackageCheck,
     Play,
-    Radio,
     RefreshCw,
     Square,
     Sun,
+    Tag,
     TriangleAlert,
     Wrench,
-    Zap,
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { NavigationContext } from '../../context/NavigationContext'
@@ -27,14 +23,11 @@ import { useProductionLineActions } from '../../hooks/useProductionLines'
 import { fetchProductionLineDetails } from '../../services/productionLinesService'
 import { simulationError } from '../../services/simulationService'
 import type {
-    ProductionLineDailyPoint,
     ProductionLineDetails,
     ProductionLineDetailsRange,
 } from '../../types/production'
-import { telemetryTimestamp } from '../../utils/telemetrySeries'
 import {
     formatDurationSince,
-    formatRelativeTime,
     shortHallPillName,
 } from '../live_dashboard/operations/operationsHelpers'
 import '../live_dashboard/operations/operations-dashboard.css'
@@ -61,6 +54,63 @@ function statusColors(status: string): { fg: string; bg: string } {
     return { fg: 'var(--sf-muted)', bg: 'var(--sf-surface-2)' }
 }
 
+function oeeColor(oee: number | null): string {
+    if (oee === null) return 'var(--sf-muted)'
+    if (oee >= 85) return 'var(--sf-running)'
+    if (oee >= 72) return 'var(--sf-warning)'
+    return 'var(--sf-error)'
+}
+
+function LineOeeDial({ oee, range }: { oee: number | null; range: ProductionLineDetailsRange }) {
+    const r = 32
+    const c = 2 * Math.PI * r
+    const clamped = oee === null ? 0 : Math.max(0, Math.min(100, oee))
+    const dash = oee === null ? 0 : (clamped / 100) * c
+    const fg = oeeColor(oee)
+    return (
+        <div className="flex flex-col items-center gap-1.5 shrink-0" title={`Line OEE (${range})`}>
+            <div className="relative w-[78px] h-[78px] flex items-center justify-center">
+                <svg viewBox="0 0 76 76" className="w-full h-full -rotate-90">
+                    <circle
+                        cx="38"
+                        cy="38"
+                        r={r}
+                        fill="none"
+                        stroke="var(--sf-border)"
+                        strokeWidth="6.5"
+                        strokeDasharray={oee === null ? '4 4' : undefined}
+                    />
+                    {oee !== null && (
+                        <circle
+                            cx="38"
+                            cy="38"
+                            r={r}
+                            fill="none"
+                            stroke={fg}
+                            strokeWidth="6.5"
+                            strokeLinecap="round"
+                            strokeDasharray={`${dash} ${c}`}
+                            className="transition-all duration-500"
+                        />
+                    )}
+                </svg>
+                <span
+                    className="absolute inset-0 flex items-center justify-center sf-ops-num text-sm font-black"
+                    style={{ color: fg }}
+                >
+                    {oee !== null ? (clamped >= 99.5 ? '100%' : `${clamped.toFixed(1)}%`) : '—'}
+                </span>
+            </div>
+            <span
+                className="text-[10px] font-extrabold uppercase tracking-widest leading-none"
+                style={{ color: 'var(--sf-muted)' }}
+            >
+                OEE ({range})
+            </span>
+        </div>
+    )
+}
+
 export default function ProductionLineDetailsPage() {
     const { id } = useParams<{ id: string }>()
     const navigate = useNavigate()
@@ -75,14 +125,11 @@ export default function ProductionLineDetailsPage() {
     })
 
     const [range, setRange] = useState<ProductionLineDetailsRange>('7d')
-    const [chartMode, setChartMode] = useState<'energy' | 'output'>('energy')
-    const [feedTab, setFeedTab] = useState<'incidents' | 'workorders'>('incidents')
     const [data, setData] = useState<ProductionLineDetails | null>(null)
     const [loading, setLoading] = useState(true)
     const [refreshing, setRefreshing] = useState(false)
     const [rangeRefreshing, setRangeRefreshing] = useState(false)
     const [error, setError] = useState<string | null>(null)
-    const [hoveredDay, setHoveredDay] = useState<ProductionLineDailyPoint | null>(null)
     const [now, setNow] = useState(() => Date.now())
     const [toast, setToast] = useState<string | null>(null)
 
@@ -170,26 +217,22 @@ export default function ProductionLineDetailsPage() {
 
     const stations = data?.stations ?? []
     const runningStations = stations.filter(s => s.status === 'Running').length
+    const bottleneckStation = stations.find(s => s.isBottleneck) ?? null
     const maxCycle = Math.max(1, ...stations.map(s => s.cycleTimeSeconds))
-
-    const dailyTrend = data?.dailyTrend ?? []
-    const activeTrendDays = useMemo(
-        () =>
-            chartMode === 'energy'
-                ? dailyTrend.filter(d => d.estimatedEnergyKwh > 0)
-                : dailyTrend.filter(d => d.goodParts > 0 || d.defectiveParts > 0),
-        [dailyTrend, chartMode],
-    )
-    const maxTrendVal = Math.max(
-        1,
-        ...dailyTrend.map(d => (chartMode === 'energy' ? d.estimatedEnergyKwh : d.goodParts + d.defectiveParts)),
-    )
 
     const lineTone = statusColors(data?.status ?? 'Offline')
     const isHalted = (data?.status ?? '').toLowerCase() === 'halted'
 
+    const lineQuery = data
+        ? `?lineId=${encodeURIComponent(data.id)}&hallId=${encodeURIComponent(data.factoryHallId)}`
+        : ''
+
     return (
-        <div className="sf-ops-root flex flex-col min-h-full relative" data-theme={theme}>
+        <div
+            className="sf-ops-root flex flex-col min-h-full relative"
+            data-theme={theme}
+            style={{ background: 'var(--sf-surface)' }}
+        >
             {/* Header */}
             <header
                 className="sticky top-0 z-30 min-h-16 sm:h-16 border-b px-4 md:px-7 py-2 sm:py-0 flex flex-wrap items-center justify-between gap-3 backdrop-blur-md shrink-0"
@@ -335,15 +378,15 @@ export default function ProductionLineDetailsPage() {
                 </div>
             </header>
 
-            {/* Main Content */}
-            <div className={`p-3 sm:p-4 md:p-5 space-y-4 w-full flex-1 transition-opacity duration-150 ${rangeRefreshing ? 'opacity-65' : 'opacity-100'}`}>
+            {/* Full-Bleed Architectural Line Dossier (no dashboard card grid) */}
+            <div className={`w-full flex-1 flex flex-col transition-opacity duration-150 ${rangeRefreshing ? 'opacity-65' : 'opacity-100'}`}>
                 {(error || actionError) && (
                     <div
                         role="alert"
-                        className="rounded-xl border px-4 py-3 flex items-center gap-2.5 text-xs"
+                        className="border-b px-5 md:px-9 py-3 flex items-center gap-2.5 text-xs"
                         style={{
                             background: 'var(--sf-warning-bg)',
-                            borderColor: 'color-mix(in srgb, var(--sf-warning) 50%, var(--sf-border))',
+                            borderColor: 'color-mix(in srgb, var(--sf-warning) 45%, var(--sf-border))',
                             color: 'var(--sf-text)',
                         }}
                     >
@@ -362,86 +405,213 @@ export default function ProductionLineDetailsPage() {
                 )}
 
                 {!data && loading ? (
-                    <div className="sf-ops-card p-10 flex items-center justify-center gap-2.5 text-sm" style={{ color: 'var(--sf-muted)' }}>
+                    <div className="flex-1 py-20 flex items-center justify-center gap-2.5 text-sm" style={{ color: 'var(--sf-muted)' }}>
                         <Activity className="w-5 h-5 animate-pulse" style={{ color: 'var(--sf-accent)' }} />
-                        <span>Loading production line telemetry…</span>
+                        <span>Loading production line specification…</span>
                     </div>
                 ) : data ? (
                     <>
-                        {/* Compact 4-Column Line Summary Strip */}
-                        <section className="sf-ops-card px-4 py-3 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 divide-y sm:divide-y-0 xl:divide-x divide-slate-500/15">
-                            <div className="flex flex-col gap-0.5 xl:pr-4">
-                                <span className="text-[10.5px] font-bold uppercase tracking-wider flex items-center gap-1.5" style={{ color: 'var(--sf-muted)' }}>
-                                    <Factory className="w-3.5 h-3.5 text-blue-500" /> Product & Hall
-                                </span>
-                                <div className="text-sm font-extrabold truncate leading-snug mt-0.5">
-                                    {data.productName ?? 'No active product'}
-                                </div>
-                                <span className="text-[11px] sf-ops-num truncate" style={{ color: 'var(--sf-muted)' }}>
-                                    {[data.productSku, shortHallPillName(data.factoryHallName)].filter(Boolean).join(' · ')}
-                                </span>
-                            </div>
+                        {/* 1. Full-Bleed Product & Line Identity Banner */}
+                        <section
+                            className="px-5 md:px-9 py-6 md:py-7 border-b"
+                            style={{
+                                borderColor: 'var(--sf-border)',
+                                backgroundImage: isHalted
+                                    ? 'linear-gradient(135deg, rgba(239, 68, 68, 0.08) 0%, transparent 65%)'
+                                    : 'linear-gradient(135deg, rgba(59, 130, 246, 0.07) 0%, transparent 65%)',
+                            }}
+                        >
+                            <div className="flex flex-wrap items-center justify-between gap-6">
+                                <div className="space-y-3 min-w-0">
+                                    <div className="flex items-center flex-wrap gap-2 text-[11px]">
+                                        <span
+                                            className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border sf-ops-num font-bold"
+                                            style={{
+                                                background: 'var(--sf-surface)',
+                                                borderColor: 'var(--sf-border)',
+                                                color: 'var(--sf-text-2)',
+                                            }}
+                                        >
+                                            <Tag className="w-3 h-3 text-indigo-500" />
+                                            {data.productSku ?? 'No SKU'}
+                                        </span>
+                                        <span
+                                            className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border font-semibold"
+                                            style={{
+                                                background: 'var(--sf-surface)',
+                                                borderColor: 'var(--sf-border)',
+                                                color: 'var(--sf-text-2)',
+                                            }}
+                                            title={data.factoryHallName}
+                                        >
+                                            <Building2 className="w-3 h-3 text-blue-500" />
+                                            {shortHallPillName(data.factoryHallName)}
+                                        </span>
+                                    </div>
 
-                            <div className="flex flex-col gap-0.5 pt-2 sm:pt-0 xl:px-4">
-                                <span className="text-[10.5px] font-bold uppercase tracking-wider flex items-center gap-1.5" style={{ color: 'var(--sf-muted)' }}>
-                                    <Gauge className="w-3.5 h-3.5 text-amber-500" /> Max Throughput
-                                </span>
-                                <div className="sf-ops-num text-xl font-extrabold leading-tight">
-                                    {isHalted ? '0' : data.theoreticalUnitsPerHour}{' '}
-                                    <span className="text-xs font-semibold" style={{ color: 'var(--sf-muted)' }}>units/h</span>
-                                </div>
-                                <span className="text-[11px] sf-ops-num truncate" style={{ color: 'var(--sf-muted)' }}>
-                                    {data.bottleneckMachineName
-                                        ? `Bottleneck: ${data.bottleneckMachineName} (${data.bottleneckCycleSeconds.toFixed(1)}s)`
-                                        : 'No stations assigned'}
-                                </span>
-                            </div>
+                                    <h2 className="text-2xl sm:text-3xl font-black tracking-tight leading-tight">
+                                        {data.productName ?? 'Unassigned Product'}
+                                    </h2>
 
-                            <div className="flex flex-col gap-0.5 pt-2 sm:pt-0 xl:px-4">
-                                <span className="text-[10.5px] font-bold uppercase tracking-wider flex items-center gap-1.5" style={{ color: 'var(--sf-muted)' }}>
-                                    <PackageCheck className="w-3.5 h-3.5 text-emerald-500" /> Finished Output
-                                </span>
-                                <div className="sf-ops-num text-xl font-extrabold leading-tight">
-                                    {data.finishedUnitsAllTime.toLocaleString('en-GB')}{' '}
-                                    <span className="text-xs font-semibold" style={{ color: 'var(--sf-muted)' }}>units</span>
-                                </div>
-                                <span className="text-[11px] sf-ops-num" style={{ color: 'var(--sf-muted)' }}>
-                                    {data.windowGoodParts > 0
-                                        ? `+${formatCompact(data.windowGoodParts)} in ${range}${data.windowOeePercent !== null ? ` · OEE ${data.windowOeePercent.toFixed(1)}%` : ''}`
-                                        : `End-of-line counter · ${stations.length} stations`}
-                                </span>
-                            </div>
+                                    {/* Direct filtered links replacing Recent Incidents & Open Work Orders cards */}
+                                    <div className="flex items-center flex-wrap gap-2.5 pt-1">
+                                        <Link
+                                            to={`/incidents${lineQuery}`}
+                                            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold transition-all hover:border-amber-500/70"
+                                            style={{
+                                                background: 'var(--sf-surface)',
+                                                borderColor: 'var(--sf-border)',
+                                                color: 'var(--sf-text)',
+                                            }}
+                                        >
+                                            <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
+                                            <span>Incident History</span>
+                                            <ArrowUpRight className="w-3.5 h-3.5 opacity-60" />
+                                        </Link>
 
-                            <div className="flex flex-col gap-0.5 pt-2 sm:pt-0 xl:pl-4">
-                                <span className="text-[10.5px] font-bold uppercase tracking-wider flex items-center gap-1.5" style={{ color: 'var(--sf-muted)' }}>
-                                    <Zap className="w-3.5 h-3.5 text-blue-500" /> Energy & Health ({range})
-                                </span>
-                                <div className="sf-ops-num text-xl font-extrabold leading-tight">
-                                    {data.estimatedEnergyKwh > 0 ? formatEnergy(data.estimatedEnergyKwh) : '—'}
+                                        <Link
+                                            to={`/maintenance${lineQuery}`}
+                                            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold transition-all hover:border-blue-500/70"
+                                            style={{
+                                                background: 'var(--sf-surface)',
+                                                borderColor: 'var(--sf-border)',
+                                                color: 'var(--sf-text)',
+                                            }}
+                                        >
+                                            <Wrench className="w-3.5 h-3.5 text-blue-500" />
+                                            <span>Maintenance Work Orders</span>
+                                            {data.openWorkOrdersCount > 0 && (
+                                                <span
+                                                    className="sf-ops-num text-[10.5px] font-extrabold px-1.5 py-0.2 rounded-md"
+                                                    style={{
+                                                        background: 'var(--sf-accent-soft)',
+                                                        color: 'var(--sf-accent)',
+                                                    }}
+                                                >
+                                                    {data.openWorkOrdersCount}
+                                                </span>
+                                            )}
+                                            <ArrowUpRight className="w-3.5 h-3.5 opacity-60" />
+                                        </Link>
+                                    </div>
                                 </div>
-                                <span className="text-[11px] sf-ops-num" style={{ color: 'var(--sf-muted)' }}>
-                                    {runningStations}/{stations.length} running ·{' '}
-                                    {data.lastStatusChangedAtUtc
-                                        ? `${isHalted ? 'halted' : 'uptime'} ${formatDurationSince(data.lastStatusChangedAtUtc, now)}`
-                                        : '—'}
-                                </span>
+
+                                <LineOeeDial oee={data.windowOeePercent} range={range} />
                             </div>
                         </section>
 
-                        {/* SECTION 1: Station Sequence & Cycle Time Balance */}
-                        <section className="sf-ops-card p-5 space-y-4">
-                            <div className="flex items-start justify-between gap-3 flex-wrap">
-                                <div>
-                                    <h2 className="text-xs font-bold uppercase tracking-wider">
-                                        Station Sequence & Cycle Time Balance
-                                    </h2>
-                                    <p className="text-xs mt-0.5" style={{ color: 'var(--sf-muted)' }}>
-                                        Ordered process flow (#1 → #{stations.length}) · click any station to inspect live telemetry & settings
-                                    </p>
+                        {/* 2. Flush Hairline Engineering Specification Ledger (edge-to-edge, zero floating boxes) */}
+                        <section
+                            className="border-b grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6"
+                            style={{ borderColor: 'var(--sf-border)', background: 'var(--sf-surface-2)' }}
+                        >
+                            {[
+                                {
+                                    key: 'output',
+                                    label: 'Finished Output',
+                                    node: (
+                                        <span className="sf-ops-num text-base font-black">
+                                            {data.finishedUnitsAllTime.toLocaleString('en-GB')}{' '}
+                                            <span className="text-xs font-semibold" style={{ color: 'var(--sf-muted)' }}>
+                                                units
+                                            </span>
+                                        </span>
+                                    ),
+                                },
+                                {
+                                    key: 'throughput',
+                                    label: 'Max Throughput',
+                                    node: (
+                                        <span className="sf-ops-num text-base font-black">
+                                            {isHalted ? '0' : data.theoreticalUnitsPerHour}{' '}
+                                            <span className="text-xs font-semibold" style={{ color: 'var(--sf-muted)' }}>
+                                                units/h
+                                            </span>
+                                        </span>
+                                    ),
+                                },
+                                {
+                                    key: 'energy',
+                                    label: `Energy (${range})`,
+                                    node: (
+                                        <span className="sf-ops-num text-base font-black" style={{ color: 'var(--sf-accent)' }}>
+                                            {data.estimatedEnergyKwh > 0 ? formatEnergy(data.estimatedEnergyKwh) : '—'}
+                                        </span>
+                                    ),
+                                },
+                                {
+                                    key: 'stations',
+                                    label: 'Active Stations',
+                                    node: (
+                                        <span className="sf-ops-num text-base font-black">
+                                            <span style={{ color: runningStations === stations.length && stations.length > 0 ? 'var(--sf-running)' : 'var(--sf-text)' }}>
+                                                {runningStations}
+                                            </span>
+                                            <span className="text-xs font-semibold ml-1" style={{ color: 'var(--sf-muted)' }}>
+                                                / {stations.length}
+                                            </span>
+                                        </span>
+                                    ),
+                                },
+                                {
+                                    key: 'uptime',
+                                    label: isHalted ? 'Halted For' : 'Line Uptime',
+                                    node: (
+                                        <span className="sf-ops-num text-base font-black">
+                                            {data.lastStatusChangedAtUtc
+                                                ? formatDurationSince(data.lastStatusChangedAtUtc, now)
+                                                : '—'}
+                                        </span>
+                                    ),
+                                },
+                                {
+                                    key: 'bottleneck',
+                                    label: 'Bottleneck',
+                                    node: bottleneckStation ? (
+                                        <Link
+                                            to={`/machines/${bottleneckStation.id}`}
+                                            className="inline-flex items-center gap-1 text-sm font-extrabold hover:underline truncate max-w-full"
+                                            style={{ color: 'var(--sf-warning)' }}
+                                            title={`${data.bottleneckMachineName} (${data.bottleneckCycleSeconds.toFixed(1)}s)`}
+                                        >
+                                            <span className="truncate">{data.bottleneckMachineName}</span>
+                                            <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+                                        </Link>
+                                    ) : (
+                                        <span className="text-sm font-bold" style={{ color: 'var(--sf-muted)' }}>
+                                            —
+                                        </span>
+                                    ),
+                                },
+                            ].map((spec, idx) => (
+                                <div
+                                    key={spec.key}
+                                    className={`px-5 py-3.5 flex flex-col justify-between gap-1 min-w-0 ${idx > 0 ? 'border-t sm:border-t-0 lg:border-l' : ''}`}
+                                    style={{ borderColor: 'var(--sf-border)' }}
+                                >
+                                    <span
+                                        className="text-[10px] font-extrabold uppercase tracking-widest truncate"
+                                        style={{ color: 'var(--sf-muted)' }}
+                                    >
+                                        {spec.label}
+                                    </span>
+                                    <div className="min-w-0">{spec.node}</div>
                                 </div>
+                            ))}
+                        </section>
+
+                        {/* 3. Connected Process Line Schematic & Inline Cycle Time Balance */}
+                        <section className="px-5 md:px-9 py-7 flex-1 space-y-5">
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                                <h2
+                                    className="text-[11px] font-extrabold uppercase tracking-widest"
+                                    style={{ color: 'var(--sf-muted)' }}
+                                >
+                                    Process Line Sequence & Cycle Balance
+                                </h2>
                                 {data.bottleneckCycleSeconds > 0 && (
                                     <span
-                                        className="sf-ops-num text-[11px] font-bold px-2.5 py-1 rounded-lg border"
+                                        className="sf-ops-num text-[11px] font-extrabold px-2.5 py-1 rounded-lg border"
                                         style={{
                                             background: 'var(--sf-warning-bg)',
                                             borderColor: 'color-mix(in srgb, var(--sf-warning) 40%, var(--sf-border))',
@@ -454,399 +624,141 @@ export default function ProductionLineDetailsPage() {
                             </div>
 
                             {stations.length === 0 ? (
-                                <div className="py-10 text-center text-xs rounded-xl border border-dashed" style={{ borderColor: 'var(--sf-border)', color: 'var(--sf-muted)' }}>
+                                <div
+                                    className="py-12 text-center text-xs rounded-xl border border-dashed"
+                                    style={{ borderColor: 'var(--sf-border)', color: 'var(--sf-muted)' }}
+                                >
                                     No active machines assigned to this production line.
                                 </div>
                             ) : (
-                                <>
-                                    {/* Cycle Balance Bar Chart */}
-                                    <div
-                                        className="rounded-xl border p-4 relative"
-                                        style={{ background: 'var(--sf-surface-2)', borderColor: 'var(--sf-border)' }}
-                                    >
-                                        <div className="flex items-end gap-3 h-[116px] pt-4">
-                                            {stations.map(st => {
-                                                const heightPct = Math.max(12, Math.round((st.cycleTimeSeconds / maxCycle) * 100))
-                                                const tone = statusColors(st.status)
-                                                return (
-                                                    <Link
-                                                        key={st.id}
-                                                        to={`/machines/${st.id}`}
-                                                        className="flex-1 h-full flex flex-col justify-end items-center gap-1.5 group min-w-[60px]"
-                                                        title={`${st.name} · Cycle ${st.cycleTimeSeconds.toFixed(1)}s · ${st.status}`}
-                                                    >
-                                                        <span
-                                                            className="sf-ops-num text-[11px] font-bold"
-                                                            style={{ color: st.isBottleneck ? 'var(--sf-warning)' : 'var(--sf-text-2)' }}
-                                                        >
-                                                            {st.cycleTimeSeconds.toFixed(1)}s
-                                                        </span>
-                                                        <div className="w-full flex-1 flex items-end justify-center">
-                                                            <div
-                                                                className="w-full max-w-[54px] rounded-t-lg transition-all duration-300 group-hover:opacity-100"
-                                                                style={{
-                                                                    height: `${heightPct}%`,
-                                                                    background: st.isBottleneck ? 'var(--sf-warning)' : tone.fg,
-                                                                    opacity: st.isBottleneck ? 0.92 : 0.72,
-                                                                }}
-                                                            />
-                                                        </div>
-                                                        <span className="text-[10.5px] font-semibold truncate max-w-full" style={{ color: 'var(--sf-muted)' }}>
-                                                            #{st.orderInLine} {st.serialNumber ?? st.name.split(' ')[0]}
-                                                        </span>
-                                                    </Link>
-                                                )
-                                            })}
-                                        </div>
-                                    </div>
+                                <div className="relative">
+                                    {/* Continuous vertical process rail connecting Station #1 → #N */}
+                                    {stations.length > 1 && (
+                                        <span
+                                            aria-hidden="true"
+                                            className="pointer-events-none absolute left-[27px] sm:left-[31px] top-9 bottom-9 w-[2px]"
+                                            style={{ background: 'var(--sf-border)' }}
+                                        />
+                                    )}
 
-                                    {/* Ordered Station Flow Cards */}
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-2.5">
+                                    <div className="space-y-1">
                                         {stations.map((st, idx) => {
                                             const tone = statusColors(st.status)
+                                            const cyclePct = Math.max(8, Math.round((st.cycleTimeSeconds / maxCycle) * 100))
                                             return (
                                                 <Link
                                                     key={st.id}
                                                     to={`/machines/${st.id}`}
-                                                    className="rounded-xl border p-3 flex flex-col justify-between gap-2.5 transition-all hover:border-blue-500/60 hover:-translate-y-[1px] group relative"
-                                                    style={{
-                                                        background: 'var(--sf-surface)',
-                                                        borderColor: st.isBottleneck
-                                                            ? 'color-mix(in srgb, var(--sf-warning) 55%, var(--sf-border))'
-                                                            : 'var(--sf-border)',
-                                                    }}
+                                                    className={`group grid grid-cols-1 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1.1fr)_auto] items-center gap-4 py-4 px-2 sm:px-3 rounded-xl transition-colors hover:bg-slate-500/[0.04] ${idx > 0 ? 'border-t' : ''}`}
+                                                    style={{ borderColor: 'color-mix(in srgb, var(--sf-border) 70%, transparent)' }}
                                                 >
-                                                    <div className="flex items-center justify-between gap-1.5">
-                                                        <span className="sf-ops-num text-[10.5px] font-bold" style={{ color: 'var(--sf-muted)' }}>
-                                                            #{st.orderInLine}
-                                                            {st.isBottleneck && (
-                                                                <span className="ml-1.5 uppercase text-[9.5px]" style={{ color: 'var(--sf-warning)' }}>
-                                                                    Bottleneck
-                                                                </span>
-                                                            )}
-                                                        </span>
-                                                        <span
-                                                            className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-md"
-                                                            style={{ background: tone.bg, color: tone.fg }}
+                                                    {/* Column 1: Numbered station node on rail + machine identity */}
+                                                    <div className="flex items-center gap-4 min-w-0">
+                                                        <div
+                                                            className="relative z-10 w-10 h-10 rounded-full border-2 flex items-center justify-center sf-ops-num text-xs font-black shrink-0 transition-transform group-hover:scale-105"
+                                                            style={{
+                                                                background: 'var(--sf-surface)',
+                                                                borderColor: st.isBottleneck ? 'var(--sf-warning)' : tone.fg,
+                                                                color: st.isBottleneck ? 'var(--sf-warning)' : tone.fg,
+                                                            }}
                                                         >
-                                                            {st.status}
-                                                        </span>
-                                                    </div>
+                                                            {String(st.orderInLine).padStart(2, '0')}
+                                                        </div>
 
-                                                    <div className="min-w-0">
-                                                        <div className="text-xs font-bold leading-snug line-clamp-2 group-hover:text-blue-500 transition-colors">
-                                                            {st.name}
-                                                        </div>
-                                                        <div className="text-[10.5px] mt-0.5 truncate" style={{ color: 'var(--sf-muted)' }}>
-                                                            {st.category}
-                                                            {st.serialNumber ? ` · ${st.serialNumber}` : ''}
-                                                        </div>
-                                                    </div>
-
-                                                    <div className="pt-2 border-t space-y-1 text-[10.5px] sf-ops-num" style={{ borderColor: 'var(--sf-border)', color: 'var(--sf-muted)' }}>
-                                                        <div className="flex justify-between">
-                                                            <span>Produced</span>
-                                                            <strong style={{ color: 'var(--sf-text)' }}>
-                                                                {formatCompact(st.totalProduced)} units
-                                                            </strong>
-                                                        </div>
-                                                        <div className="flex justify-between">
-                                                            <span>Energy ({range})</span>
-                                                            <span>{formatEnergy(st.estimatedEnergyKwh)}</span>
-                                                        </div>
-                                                        {st.activeIncidentsCount > 0 && (
-                                                            <div className="flex justify-between font-bold" style={{ color: 'var(--sf-error)' }}>
-                                                                <span>Active alerts</span>
-                                                                <span>{st.activeIncidentsCount}</span>
+                                                        <div className="min-w-0 flex-1">
+                                                            <div className="flex items-center gap-2 flex-wrap">
+                                                                <span className="text-sm font-extrabold truncate group-hover:text-blue-500 transition-colors">
+                                                                    {st.name}
+                                                                </span>
+                                                                <span
+                                                                    className="text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0"
+                                                                    style={{ background: tone.bg, color: tone.fg }}
+                                                                >
+                                                                    {st.status}
+                                                                </span>
+                                                                {st.isBottleneck && (
+                                                                    <span
+                                                                        className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full shrink-0"
+                                                                        style={{ background: 'var(--sf-warning-bg)', color: 'var(--sf-warning)' }}
+                                                                    >
+                                                                        Bottleneck
+                                                                    </span>
+                                                                )}
+                                                                {st.activeIncidentsCount > 0 && (
+                                                                    <span
+                                                                        className="sf-ops-num text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0"
+                                                                        style={{ background: 'var(--sf-error-bg)', color: 'var(--sf-error)' }}
+                                                                    >
+                                                                        {st.activeIncidentsCount} active {st.activeIncidentsCount === 1 ? 'alert' : 'alerts'}
+                                                                    </span>
+                                                                )}
                                                             </div>
-                                                        )}
+                                                            <div className="text-xs mt-0.5 truncate" style={{ color: 'var(--sf-muted)' }}>
+                                                                {st.category}
+                                                                {st.serialNumber ? ` · ${st.serialNumber}` : ''}
+                                                            </div>
+                                                        </div>
                                                     </div>
 
-                                                    {idx < stations.length - 1 && (
-                                                        <ChevronRight
-                                                            className="w-3.5 h-3.5 hidden xl:block absolute -right-2.5 top-1/2 -translate-y-1/2 opacity-40 pointer-events-none"
-                                                        />
-                                                    )}
+                                                    {/* Column 2: Inline Cycle Time Balance Bar */}
+                                                    <div className="flex items-center gap-3 pl-14 md:pl-0">
+                                                        <div className="flex-1 space-y-1">
+                                                            <div className="flex items-center justify-between text-[10.5px]">
+                                                                <span className="uppercase font-bold tracking-wider" style={{ color: 'var(--sf-muted)' }}>
+                                                                    Cycle Time
+                                                                </span>
+                                                                <span
+                                                                    className="sf-ops-num font-extrabold"
+                                                                    style={{ color: st.isBottleneck ? 'var(--sf-warning)' : 'var(--sf-text)' }}
+                                                                >
+                                                                    {st.cycleTimeSeconds.toFixed(1)}s
+                                                                </span>
+                                                            </div>
+                                                            <div
+                                                                className="h-2 w-full rounded-full overflow-hidden"
+                                                                style={{ background: 'var(--sf-surface-2)' }}
+                                                            >
+                                                                <div
+                                                                    className="h-full rounded-full transition-all duration-500"
+                                                                    style={{
+                                                                        width: `${cyclePct}%`,
+                                                                        background: st.isBottleneck ? 'var(--sf-warning)' : tone.fg,
+                                                                        opacity: st.isBottleneck ? 0.95 : 0.75,
+                                                                    }}
+                                                                />
+                                                            </div>
+                                                        </div>
+                                                    </div>
+
+                                                    {/* Column 3: Station Produced & Energy + Drill-down arrow */}
+                                                    <div className="flex items-center justify-between md:justify-end gap-6 pl-14 md:pl-0 sf-ops-num shrink-0">
+                                                        <div className="text-left md:text-right">
+                                                            <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--sf-muted)' }}>
+                                                                Produced
+                                                            </div>
+                                                            <div className="text-xs font-extrabold">
+                                                                {formatCompact(st.totalProduced)} units
+                                                            </div>
+                                                        </div>
+                                                        <div className="text-left md:text-right">
+                                                            <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--sf-muted)' }}>
+                                                                Energy ({range})
+                                                            </div>
+                                                            <div className="text-xs font-extrabold">
+                                                                {formatEnergy(st.estimatedEnergyKwh)}
+                                                            </div>
+                                                        </div>
+                                                        <ArrowUpRight className="w-4 h-4 opacity-35 group-hover:opacity-100 group-hover:text-blue-500 transition-all shrink-0" />
+                                                    </div>
                                                 </Link>
                                             )
                                         })}
                                     </div>
-                                </>
+                                </div>
                             )}
                         </section>
-
-                        {/* SECTION 2: Line Daily Trend + Line Activity Feed */}
-                        <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-4">
-                            {/* Left: Line Energy / Output Daily Trend */}
-                            <section className="sf-ops-card p-5 flex flex-col justify-between gap-3">
-                                <div className="flex items-start justify-between gap-2 flex-wrap">
-                                    <div>
-                                        <h2 className="text-xs font-bold uppercase tracking-wider">
-                                            {chartMode === 'energy' ? 'Line Daily Energy (kWh)' : 'Line Daily Output (Units)'}
-                                        </h2>
-                                        <p className="text-xs sf-ops-num mt-0.5" style={{ color: 'var(--sf-muted)' }}>
-                                            {hoveredDay
-                                                ? chartMode === 'energy'
-                                                    ? `${hoveredDay.label} · ${formatEnergy(hoveredDay.estimatedEnergyKwh)}`
-                                                    : `${hoveredDay.label} · ${hoveredDay.goodParts.toLocaleString('en-GB')} good · ${hoveredDay.defectiveParts} scrap`
-                                                : chartMode === 'energy'
-                                                  ? `Total ${formatEnergy(data.estimatedEnergyKwh)} across stations in ${range}`
-                                                  : `Total ${data.windowGoodParts.toLocaleString('en-GB')} good units logged in ${range}`}
-                                        </p>
-                                    </div>
-
-                                    <div
-                                        className="inline-flex items-center p-0.5 rounded-xl border gap-0.5"
-                                        style={{ background: 'var(--sf-surface-2)', borderColor: 'var(--sf-border)' }}
-                                    >
-                                        {(
-                                            [
-                                                { value: 'energy', label: 'Energy (kWh)' },
-                                                { value: 'output', label: 'Output' },
-                                            ] as const
-                                        ).map(tab => {
-                                            const active = chartMode === tab.value
-                                            return (
-                                                <button
-                                                    key={tab.value}
-                                                    type="button"
-                                                    onClick={() => {
-                                                        setChartMode(tab.value)
-                                                        setHoveredDay(null)
-                                                    }}
-                                                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer"
-                                                    style={
-                                                        active
-                                                            ? {
-                                                                  background: 'var(--sf-surface)',
-                                                                  color: 'var(--sf-accent)',
-                                                                  boxShadow: '0 1px 2px rgba(15,23,42,0.08)',
-                                                              }
-                                                            : { color: 'var(--sf-muted)' }
-                                                    }
-                                                >
-                                                    {tab.label}
-                                                </button>
-                                            )
-                                        })}
-                                    </div>
-                                </div>
-
-                                {activeTrendDays.length === 0 ? (
-                                    <div className="h-[186px] flex items-center justify-center text-xs rounded-xl border border-dashed px-4 text-center" style={{ borderColor: 'var(--sf-border)', color: 'var(--sf-muted)' }}>
-                                        {chartMode === 'output'
-                                            ? `No shift production logs recorded for this line in the last ${range} yet.`
-                                            : `No energy readings recorded for this line in the last ${range}.`}
-                                    </div>
-                                ) : (
-                                    <div className="flex items-end gap-1.5 h-[186px] pt-3" onMouseLeave={() => setHoveredDay(null)}>
-                                        {dailyTrend.map((day, idx) => {
-                                            const val =
-                                                chartMode === 'energy'
-                                                    ? day.estimatedEnergyKwh
-                                                    : day.goodParts + day.defectiveParts
-                                            const pct = val > 0 ? Math.max(8, (val / maxTrendVal) * 100) : 0
-                                            const isHovered = hoveredDay?.dateUtc === day.dateUtc
-                                            return (
-                                                <div
-                                                    key={day.dateUtc}
-                                                    onMouseEnter={() => setHoveredDay(day)}
-                                                    className="flex-1 h-full flex flex-col justify-end items-center gap-1.5 cursor-default"
-                                                >
-                                                    <div className="w-full flex-1 flex items-end justify-center max-w-[32px]">
-                                                        {val === 0 ? (
-                                                            <div
-                                                                className="w-full h-[3px] rounded-full opacity-30"
-                                                                style={{ background: 'var(--sf-border-strong)' }}
-                                                            />
-                                                        ) : (
-                                                            <div
-                                                                className="w-full rounded-t-[4px] transition-opacity"
-                                                                style={{
-                                                                    height: `${pct}%`,
-                                                                    background: chartMode === 'energy' ? 'var(--sf-accent)' : 'var(--sf-running)',
-                                                                    opacity: hoveredDay && !isHovered ? 0.42 : 0.9,
-                                                                }}
-                                                            />
-                                                        )}
-                                                    </div>
-                                                    <span
-                                                        className="text-[9.5px] sf-ops-num leading-none truncate max-w-full"
-                                                        style={{
-                                                            color: isHovered ? 'var(--sf-text)' : 'var(--sf-muted)',
-                                                            fontWeight: isHovered ? 700 : 500,
-                                                        }}
-                                                    >
-                                                        {dailyTrend.length <= 10 || idx % Math.ceil(dailyTrend.length / 7) === 0
-                                                            ? day.label
-                                                            : ''}
-                                                    </span>
-                                                </div>
-                                            )
-                                        })}
-                                    </div>
-                                )}
-                            </section>
-
-                            {/* Right: Recent Line Incidents & Open Work Orders */}
-                            <section className="sf-ops-card p-5 flex flex-col gap-3">
-                                <div className="flex items-center justify-between gap-2 flex-wrap">
-                                    <div
-                                        className="inline-flex items-center p-0.5 rounded-xl border gap-0.5"
-                                        style={{ background: 'var(--sf-surface-2)', borderColor: 'var(--sf-border)' }}
-                                    >
-                                        <button
-                                            type="button"
-                                            onClick={() => setFeedTab('incidents')}
-                                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer"
-                                            style={
-                                                feedTab === 'incidents'
-                                                    ? {
-                                                          background: 'var(--sf-surface)',
-                                                          color: 'var(--sf-accent)',
-                                                          boxShadow: '0 1px 2px rgba(15,23,42,0.08)',
-                                                      }
-                                                    : { color: 'var(--sf-muted)' }
-                                            }
-                                        >
-                                            <AlertTriangle className="w-3 h-3" />
-                                            <span>Recent Incidents</span>
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => setFeedTab('workorders')}
-                                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer"
-                                            style={
-                                                feedTab === 'workorders'
-                                                    ? {
-                                                          background: 'var(--sf-surface)',
-                                                          color: 'var(--sf-accent)',
-                                                          boxShadow: '0 1px 2px rgba(15,23,42,0.08)',
-                                                      }
-                                                    : { color: 'var(--sf-muted)' }
-                                            }
-                                        >
-                                            <Wrench className="w-3 h-3" />
-                                            <span>Open Work Orders ({data.openWorkOrdersCount})</span>
-                                        </button>
-                                    </div>
-
-                                    <Link
-                                        to={feedTab === 'incidents' ? '/incidents' : '/maintenance'}
-                                        className="inline-flex items-center gap-1 text-[11px] font-bold hover:underline"
-                                        style={{ color: 'var(--sf-accent)' }}
-                                    >
-                                        <span>Open All</span>
-                                        <ArrowUpRight className="w-3 h-3" />
-                                    </Link>
-                                </div>
-
-                                {feedTab === 'incidents' ? (
-                                    data.recentIncidents.length === 0 ? (
-                                        <div className="py-10 text-center text-xs" style={{ color: 'var(--sf-muted)' }}>
-                                            No incidents recorded for this line.
-                                        </div>
-                                    ) : (
-                                        <div className="space-y-1.5 max-h-[210px] overflow-y-auto pr-1">
-                                            {data.recentIncidents.map(inc => {
-                                                const isCrit = inc.severity === 'Critical'
-                                                return (
-                                                    <Link
-                                                        key={inc.id}
-                                                        to={`/machines/${inc.machineId}`}
-                                                        className="flex items-start justify-between gap-2.5 p-2.5 rounded-xl border transition-colors hover:border-blue-500/50"
-                                                        style={{ background: 'var(--sf-surface-2)', borderColor: 'var(--sf-border)' }}
-                                                    >
-                                                        <div className="min-w-0 flex items-start gap-2">
-                                                            <span
-                                                                className="w-2 h-2 rounded-full mt-1.5 shrink-0"
-                                                                style={{ background: isCrit ? 'var(--sf-error)' : 'var(--sf-warning)' }}
-                                                            />
-                                                            <div className="min-w-0">
-                                                                <div className="text-xs font-semibold truncate">{inc.machineName}</div>
-                                                                <div className="text-[11px] truncate mt-0.5" style={{ color: 'var(--sf-muted)' }}>
-                                                                    {inc.message}
-                                                                </div>
-                                                            </div>
-                                                        </div>
-                                                        <div className="text-right shrink-0">
-                                                            <div className="sf-ops-num text-[10.5px]" style={{ color: 'var(--sf-muted)' }}>
-                                                                {Number.isFinite(telemetryTimestamp(inc.triggeredAtUtc))
-                                                                    ? formatRelativeTime(inc.triggeredAtUtc, now)
-                                                                    : '—'}
-                                                            </div>
-                                                            <span className="text-[10px] font-bold" style={{ color: inc.status === 'Resolved' ? 'var(--sf-running)' : 'var(--sf-warning)' }}>
-                                                                {inc.status}
-                                                            </span>
-                                                        </div>
-                                                    </Link>
-                                                )
-                                            })}
-                                        </div>
-                                    )
-                                ) : data.openWorkOrders.length === 0 ? (
-                                    <div className="py-10 text-center text-xs" style={{ color: 'var(--sf-muted)' }}>
-                                        No open maintenance work orders for this line.
-                                    </div>
-                                ) : (
-                                    <div className="space-y-1.5 max-h-[210px] overflow-y-auto pr-1">
-                                        {data.openWorkOrders.map(wo => {
-                                            const isCrit = wo.type === 'Critical'
-                                            return (
-                                                <Link
-                                                    key={wo.id}
-                                                    to={`/machines/${wo.machineId}`}
-                                                    className="flex items-start justify-between gap-2.5 p-2.5 rounded-xl border transition-colors hover:border-blue-500/50"
-                                                    style={{ background: 'var(--sf-surface-2)', borderColor: 'var(--sf-border)' }}
-                                                >
-                                                    <div className="min-w-0">
-                                                        <div className="flex items-center gap-1.5">
-                                                            <span className="sf-ops-num text-[10.5px] font-bold" style={{ color: 'var(--sf-accent)' }}>
-                                                                {wo.ticketNumber}
-                                                            </span>
-                                                            <span
-                                                                className="text-[9.5px] font-bold px-1.5 py-0.2 rounded"
-                                                                style={{
-                                                                    background: isCrit ? 'var(--sf-error-bg)' : 'var(--sf-accent-soft)',
-                                                                    color: isCrit ? 'var(--sf-error)' : 'var(--sf-accent)',
-                                                                }}
-                                                            >
-                                                                {wo.type}
-                                                            </span>
-                                                        </div>
-                                                        <div className="text-xs font-semibold truncate mt-0.5">{wo.title}</div>
-                                                        <div className="text-[10.5px] truncate" style={{ color: 'var(--sf-muted)' }}>
-                                                            {wo.machineName}
-                                                        </div>
-                                                    </div>
-                                                    <span className="text-[10px] font-bold shrink-0" style={{ color: 'var(--sf-text-2)' }}>
-                                                        {wo.status}
-                                                    </span>
-                                                </Link>
-                                            )
-                                        })}
-                                    </div>
-                                )}
-                            </section>
-                        </div>
                     </>
                 ) : null}
-
-                {/* Footer */}
-                <footer className="flex items-center justify-between pt-0.5 pb-2 px-1 text-[11px]" style={{ color: 'var(--sf-muted)' }}>
-                    <span className="flex items-center gap-1.5">
-                        <Radio className="w-3.5 h-3.5" style={{ color: 'var(--sf-accent)' }} />
-                        SmartFactory CMMS · Production Line Monitor
-                        {data && (
-                            <>
-                                {' '}· Updated{' '}
-                                <time className="sf-ops-num" dateTime={data.generatedAtUtc}>
-                                    {new Date(data.generatedAtUtc).toLocaleTimeString('en-GB')}
-                                </time>
-                            </>
-                        )}
-                    </span>
-                </footer>
             </div>
 
             {toast && (

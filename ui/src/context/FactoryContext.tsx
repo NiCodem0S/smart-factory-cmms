@@ -8,6 +8,7 @@ export interface FactoryContextType { // Context shared by components inside the
     setSelectedHallId: (id: string | null) => void
     halls: FactoryHallDto[]
     isLoadingHalls: boolean
+    refreshHalls: () => Promise<void>
 }
 
 interface FactoryProviderProps {
@@ -16,7 +17,7 @@ interface FactoryProviderProps {
 
 export default function FactoryProvider({ children }: FactoryProviderProps) {
 
-    const { data: halls = [], isLoading: isLoadingHalls } = useFactoryHalls()
+    const { data: halls = [], isLoading: isLoadingHalls, reload: refreshHalls } = useFactoryHalls()
     const [selectedHallId, setHallIdState] = useState<string | null>(() => {
         return sessionStorage.getItem("selectedHallId");
     })
@@ -51,7 +52,7 @@ export default function FactoryProvider({ children }: FactoryProviderProps) {
     }
 
     return (
-        <FactoryContext.Provider value={{ selectedHallId, setSelectedHallId, halls, isLoadingHalls }}>
+        <FactoryContext.Provider value={{ selectedHallId, setSelectedHallId, halls, isLoadingHalls, refreshHalls: () => refreshHalls() }}>
             {children}
         </FactoryContext.Provider>
     )

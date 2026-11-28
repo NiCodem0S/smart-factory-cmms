@@ -10,6 +10,7 @@ interface AuthContextType {
     isLoading: boolean;
     login: (credentials: LoginCredentials) => Promise<void>;
     logout: () => Promise<void>;
+    updateCurrentUser: (nextUser: User, nextToken?: string) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -69,6 +70,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setAccessToken(response.token);
     };
 
+    const updateCurrentUser = useCallback((nextUser: User, nextToken?: string) => {
+        setUser(nextUser);
+        if (nextToken) {
+            setToken(nextToken);
+            setAccessToken(nextToken);
+        }
+    }, []);
+
     return (
         <AuthContext.Provider
             value={{
@@ -78,6 +87,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 isLoading,
                 login,
                 logout,
+                updateCurrentUser,
             }}
         >
             {children}

@@ -10,6 +10,7 @@ import MaintenancePage from './components/maintenance/MaintenancePage'
 import AnalyticsPage from './components/analytics/AnalyticsPage'
 import ProductsShiftsPage from './components/planning/ProductsShiftsPage'
 import TeamAccessPage from './components/team/TeamAccessPage'
+import SettingsPage from './components/settings/SettingsPage'
 import ProductionLines from './components/production_lines/ProductionLines'
 import ProductionLineDetailsPage from './components/production_lines/ProductionLineDetailsPage'
 import ProductionLinesMockupV2 from './components/production_lines/ProductionLinesMockupV2'
@@ -40,6 +41,7 @@ function App() {
 											<Route path="/analytics" element={<AnalyticsPage />} />
 											<Route path="/planning" element={<ProductsShiftsPage />} />
 											<Route path="/team" element={<TeamAccessPage />} />
+											<Route path="/settings" element={<SettingsPage />} />
 											<Route path="/dashboard" element={<OperationsDashboard />} />
 											<Route path="/dashboard/backup" element={<FactoryDashboard />} />
 											<Route path="/production" element={<ProductionLines />} />

@@ -960,24 +960,13 @@ export default function OperationsSidebarDock({
                                             )}
                                         </>
                                     )}
-                                    {machine.status === 'Running' && canManageMachines && (
-                                        <button
-                                            type="button"
-                                            disabled={isBusy}
-                                            onClick={() => onSetMaintenance(machine)}
-                                            className="col-span-2 flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-[13px] font-bold text-white bg-blue-500 hover:bg-blue-600 shadow-sm transition-colors cursor-pointer disabled:opacity-50"
-                                        >
-                                            <Wrench className="w-4 h-4" />
-                                            <span>{busyAction === `maint-${machine.id}` ? 'Updating…' : 'Set Maintenance'}</span>
-                                        </button>
-                                    )}
-                                    {machine.status === 'Running' && !canManageMachines && (
+                                    {machine.status === 'Running' && (
                                         <Link
                                             to={`/machines/${machine.id}`}
-                                            className="col-span-2 flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-bold text-white bg-blue-500 hover:bg-blue-600 transition-colors"
+                                            className="col-span-2 flex items-center justify-center gap-1.5 py-2.5 px-4 rounded-lg text-[13px] font-bold text-white bg-blue-500 hover:bg-blue-600 shadow-sm transition-colors"
                                         >
-                                            <span>Open Machine Details</span>
-                                            <ArrowUpRight className="w-3.5 h-3.5" />
+                                            <span>Details</span>
+                                            <ArrowUpRight className="w-4 h-4" />
                                         </Link>
                                     )}
                                     {(machine.status === 'Maintenance' || machine.status === 'Offline') &&

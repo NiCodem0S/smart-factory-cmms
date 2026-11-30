@@ -172,4 +172,22 @@ public sealed class MaintenanceControllerTests
         var attn = Assert.Single(dto.AttentionMachines);
         Assert.Equal(machineA2.Id, attn.MachineId);
     }
+
+    [Fact]
+    public async Task GetWorkOrderByIdReturnsWorkOrderAndEnforcesHallScope()
+    {
+        await using var db = CreateDb();
+        var (hallA, hallB, machineA, _, _) = await SeedAsync(db);
+        var wo = await db.WorkOrders.FirstAsync(w => w.MachineId == machineA && w.Status == "Open");
+
+        var hallACtrl = new MaintenanceController(db, new StubUserContext(UserRole.HallAdmin, hallA));
+        var ok = Assert.IsType<OkObjectResult>((await hallACtrl.GetWorkOrderById(wo.Id)).Result);
+        var dto = Assert.IsType<MaintenanceWorkOrderDto>(ok.Value);
+        Assert.Equal(wo.Id, dto.Id);
+        Assert.Equal(machineA, dto.MachineId);
+
+        // Foreign hall receives 404 NotFound (multi-tenancy isolation)
+        var hallBCtrl = new MaintenanceController(db, new StubUserContext(UserRole.HallAdmin, hallB));
+        Assert.IsType<NotFoundObjectResult>((await hallBCtrl.GetWorkOrderById(wo.Id)).Result);
+    }
 }

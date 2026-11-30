@@ -31,6 +31,7 @@ import { NavigationContext } from '../../context/NavigationContext'
 import {
     deleteMaintenanceWorkOrder,
     fetchMaintenanceOverview,
+    fetchMaintenanceWorkOrderById,
     patchMaintenanceWorkOrder,
 } from '../../services/maintenanceService'
 import { fetchLinesByHallId } from '../../services/productionLinesService'
@@ -168,6 +169,7 @@ export default function MaintenancePage() {
     const [toast, setToast] = useState<string | null>(null)
 
     const toastTimerRef = useRef<number | null>(null)
+    const handledDeepLinkRef = useRef<string | null>(null)
     const serviceMenuRef = useRef<HTMLDivElement>(null)
     const assigneeMenuRef = useRef<HTMLDivElement>(null)
     const lineMenuRef = useRef<HTMLDivElement>(null)
@@ -201,12 +203,117 @@ export default function MaintenancePage() {
 
     const urlLineId = searchParams.get('lineId')
     const urlHallId = searchParams.get('hallId')
+    const urlWorkOrderId = searchParams.get('workOrderId')
+    const urlMachineId = searchParams.get('machineId')
     useEffect(() => {
         setLineFilter(urlLineId)
         if (isSuperAdmin && urlHallId && selectedHallId && selectedHallId !== urlHallId) {
             setSelectedHallId(urlHallId)
         }
     }, [urlLineId, urlHallId, isSuperAdmin, selectedHallId, setSelectedHallId])
+
+    // Auto-open WorkOrderDetailDrawer when navigating here via ?workOrderId=... or ?machineId=...
+    useEffect(() => {
+        const deepLinkKey = urlWorkOrderId
+            ? `wo:${urlWorkOrderId}`
+            : urlMachineId
+              ? `machine:${urlMachineId}`
+              : null
+
+        if (!deepLinkKey) {
+            handledDeepLinkRef.current = null
+            return
+        }
+        if (handledDeepLinkRef.current === deepLinkKey) {
+            return
+        }
+
+        const pickBestForMachine = (rows: MaintenanceWorkOrder[], machineId: string) => {
+            const matches = rows.filter(r => r.machineId === machineId)
+            if (matches.length === 0) return null
+            const open = matches.filter(r => r.status !== 'Resolved')
+            const pool = open.length > 0 ? open : matches
+            return (
+                pool.find(r => r.type === 'Critical') ??
+                pool.find(r => r.type === 'Predictive') ??
+                pool[0]
+            )
+        }
+
+        // Fast path: already present in loaded MaintenanceOverview items
+        if (data?.items.data) {
+            const instant = urlWorkOrderId
+                ? data.items.data.find(item => item.id === urlWorkOrderId) ?? null
+                : urlMachineId
+                  ? pickBestForMachine(data.items.data, urlMachineId)
+                  : null
+            if (instant) {
+                handledDeepLinkRef.current = deepLinkKey
+                setSelectedOrder(instant)
+                return
+            }
+        }
+
+        const controller = new AbortController()
+        const resolveOrder = async () => {
+            try {
+                let target: MaintenanceWorkOrder | null = null
+                if (urlWorkOrderId) {
+                    try {
+                        target = await fetchMaintenanceWorkOrderById(urlWorkOrderId, controller.signal)
+                    } catch {
+                        if (controller.signal.aborted) return
+                        // Fallback if backend binary has not yet restarted for GET /workorders/{id}
+                        const fallback = await fetchMaintenanceOverview(
+                            { page: 1, pageSize: 100, resolvedRange: 'all' },
+                            controller.signal,
+                        )
+                        target = fallback.items.data.find(item => item.id === urlWorkOrderId) ?? null
+                    }
+                } else if (urlMachineId) {
+                    const res = await fetchMaintenanceOverview(
+                        {
+                            page: 1,
+                            pageSize: 20,
+                            machineId: urlMachineId,
+                            resolvedRange: 'all',
+                        },
+                        controller.signal,
+                    )
+                    target = pickBestForMachine(res.items.data, urlMachineId)
+                }
+
+                if (controller.signal.aborted) return
+                handledDeepLinkRef.current = deepLinkKey
+                if (target) {
+                    setSelectedOrder(target)
+                    if (isSuperAdmin && selectedHallId && selectedHallId !== target.factoryHallId) {
+                        setSelectedHallId(target.factoryHallId)
+                    }
+                }
+            } catch {
+                // Ignore cancelled or inaccessible work orders gracefully
+            }
+        }
+
+        void resolveOrder()
+        return () => controller.abort()
+    }, [urlWorkOrderId, urlMachineId, data, isSuperAdmin, selectedHallId, setSelectedHallId])
+
+    const handleCloseDrawer = () => {
+        setSelectedOrder(null)
+        if (searchParams.has('workOrderId') || searchParams.has('machineId')) {
+            setSearchParams(
+                prev => {
+                    const next = new URLSearchParams(prev)
+                    next.delete('workOrderId')
+                    next.delete('machineId')
+                    return next
+                },
+                { replace: true },
+            )
+        }
+    }
 
     useEffect(() => {
         const controller = new AbortController()
@@ -1805,7 +1912,7 @@ export default function MaintenancePage() {
                 assignees={assignees}
                 canManageMachines={canManageMachines}
                 busyAction={busyAction}
-                onClose={() => setSelectedOrder(null)}
+                onClose={handleCloseDrawer}
                 onPatch={(wo, patch, msg) => void handlePatchOrder(wo, patch, msg)}
                 onDelete={wo => void handleDeleteOrder(wo)}
             />

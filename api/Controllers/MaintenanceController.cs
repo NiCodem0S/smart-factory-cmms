@@ -163,12 +163,14 @@ public sealed class MaintenanceController(ApplicationDbContext db, IUserContext 
             CriticalOpen: criticalOpenCount,
             ScheduledToday: scheduledTodayCount);
 
-        // 2. Team workload (all active users in hall scope + their open/in-progress count)
+        // 2. Team workload (active users strictly within hall scope; never expose SuperAdmin directory to non-SuperAdmins)
         var usersQuery = db.Users.AsNoTracking().Where(u => u.IsActive);
         if (effectiveHallId.HasValue)
         {
             var hallId = effectiveHallId.Value;
-            usersQuery = usersQuery.Where(u => u.FactoryHallId == hallId || u.Role == UserRole.SuperAdmin);
+            usersQuery = user.IsSuperAdmin
+                ? usersQuery.Where(u => u.FactoryHallId == hallId || u.Role == UserRole.SuperAdmin)
+                : usersQuery.Where(u => u.FactoryHallId == hallId && u.Role != UserRole.SuperAdmin);
         }
         var hallUsers = await usersQuery
             .OrderBy(u => u.Role == UserRole.Technician ? 0 : u.Role == UserRole.HallAdmin ? 1 : 2)
@@ -351,6 +353,77 @@ public sealed class MaintenanceController(ApplicationDbContext db, IUserContext 
             nowUtc));
     }
 
+    [HttpGet("workorders/{id:guid}")]
+    public async Task<ActionResult<MaintenanceWorkOrderDto>> GetWorkOrderById(
+        Guid id,
+        CancellationToken ct = default)
+    {
+        if (!HasAccess()) return Forbid();
+
+        var row = await db.WorkOrders.AsNoTracking()
+            .Where(w => w.Id == id && w.Machine != null && w.Machine.IsActive)
+            .Select(w => new
+            {
+                w.Id,
+                w.TicketNumber,
+                w.Title,
+                w.Description,
+                w.Type,
+                w.Status,
+                w.MachineId,
+                MachineName = w.Machine!.Name,
+                MachineSerialNumber = w.Machine.SerialNumber,
+                MachineStatus = w.Machine.Status,
+                w.Machine.FactoryHallId,
+                FactoryHallName = w.Machine.FactoryHall.Name,
+                ProductionLineName = w.Machine.ProductionLine != null ? w.Machine.ProductionLine.Name : null,
+                w.AssignedUserId,
+                AssigneeName = w.AssignedUser != null ? w.AssignedUser.FullName : null,
+                w.CreatedAt,
+                w.DueDate,
+                w.ResolvedAt
+            })
+            .SingleOrDefaultAsync(ct);
+
+        if (row is null)
+        {
+            return NotFound(new { message = "Work order not found." });
+        }
+
+        if (!user.IsSuperAdmin && row.FactoryHallId != user.FactoryHallId)
+        {
+            return NotFound(new { message = "Work order not found." });
+        }
+
+        var nowUtc = DateTime.UtcNow;
+        var normalizedStatus = NormalizeStatus(row.Status);
+        var createdUtc = DateTime.SpecifyKind(row.CreatedAt, DateTimeKind.Utc);
+        var dueUtc = row.DueDate.HasValue ? DateTime.SpecifyKind(row.DueDate.Value, DateTimeKind.Utc) : (DateTime?)null;
+        var resolvedUtc = row.ResolvedAt.HasValue ? DateTime.SpecifyKind(row.ResolvedAt.Value, DateTimeKind.Utc) : (DateTime?)null;
+        var isOverdue = normalizedStatus != "Resolved" && dueUtc.HasValue && dueUtc.Value < nowUtc;
+
+        return Ok(new MaintenanceWorkOrderDto(
+            row.Id,
+            row.TicketNumber,
+            row.Title,
+            row.Description,
+            row.Type,
+            normalizedStatus,
+            row.MachineId,
+            row.MachineName,
+            row.MachineSerialNumber,
+            row.MachineStatus.ToString(),
+            row.FactoryHallId,
+            row.FactoryHallName,
+            row.ProductionLineName,
+            row.AssignedUserId,
+            row.AssigneeName,
+            createdUtc,
+            dueUtc,
+            resolvedUtc,
+            isOverdue));
+    }
+
     [HttpGet("machines")]
     public async Task<ActionResult<List<MaintenanceMachineOptionDto>>> GetMachines(
         [FromQuery] Guid? factoryHallId = null,
@@ -408,6 +481,12 @@ public sealed class MaintenanceController(ApplicationDbContext db, IUserContext 
             return NotFound(new { message = "Machine not found." });
         }
 
+        var trimmedTitle = (dto.Title ?? string.Empty).Trim();
+        if (trimmedTitle.Length is < 2 or > 200)
+        {
+            return BadRequest(new { message = "Title must be between 2 and 200 characters." });
+        }
+
         var type = string.IsNullOrWhiteSpace(dto.Type) ? "Routine" : dto.Type.Trim();
         if (!AllowedTypes.Contains(type))
         {
@@ -417,11 +496,15 @@ public sealed class MaintenanceController(ApplicationDbContext db, IUserContext 
         User? assignee = null;
         if (dto.AssignedUserId.HasValue)
         {
+            var targetHallId = machine.FactoryHallId;
             assignee = await db.Users.AsNoTracking()
-                .FirstOrDefaultAsync(u => u.Id == dto.AssignedUserId.Value && u.IsActive, ct);
+                .FirstOrDefaultAsync(u =>
+                    u.Id == dto.AssignedUserId.Value &&
+                    u.IsActive &&
+                    (u.FactoryHallId == targetHallId || (user.IsSuperAdmin && u.Role == UserRole.SuperAdmin)), ct);
             if (assignee is null)
             {
-                return BadRequest(new { message = "Assigned user not found." });
+                return BadRequest(new { message = "Assigned user is not available for this hall." });
             }
         }
 
@@ -438,7 +521,7 @@ public sealed class MaintenanceController(ApplicationDbContext db, IUserContext 
             Id = Guid.NewGuid(),
             TicketNumber = $"WO-{code}-{Guid.NewGuid().ToString("N")[..5].ToUpperInvariant()}",
             MachineId = machine.Id,
-            Title = dto.Title.Trim(),
+            Title = trimmedTitle,
             Description = string.IsNullOrWhiteSpace(dto.Description) ? null : dto.Description.Trim(),
             Type = type,
             Status = "Open",
@@ -531,8 +614,12 @@ public sealed class MaintenanceController(ApplicationDbContext db, IUserContext 
         }
         else if (dto.AssignedUserId.HasValue)
         {
-            var exists = await db.Users.AsNoTracking().AnyAsync(u => u.Id == dto.AssignedUserId.Value && u.IsActive, ct);
-            if (!exists) return BadRequest(new { message = "Assigned user not found." });
+            var targetHallId = workOrder.Machine.FactoryHallId;
+            var exists = await db.Users.AsNoTracking().AnyAsync(u =>
+                u.Id == dto.AssignedUserId.Value &&
+                u.IsActive &&
+                (u.FactoryHallId == targetHallId || (user.IsSuperAdmin && u.Role == UserRole.SuperAdmin)), ct);
+            if (!exists) return BadRequest(new { message = "Assigned user is not available for this hall." });
             workOrder.AssignedUserId = dto.AssignedUserId.Value;
         }
 

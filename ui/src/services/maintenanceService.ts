@@ -32,6 +32,16 @@ export async function fetchMaintenanceOverview(
     return data
 }
 
+export async function fetchMaintenanceWorkOrderById(
+    id: string,
+    signal?: AbortSignal,
+): Promise<MaintenanceWorkOrder> {
+    const { data } = await apiClient.get<MaintenanceWorkOrder>(`/maintenance/workorders/${id}`, {
+        signal,
+    })
+    return data
+}
+
 export async function fetchMaintenanceMachines(
     factoryHallId?: string | null,
     signal?: AbortSignal,

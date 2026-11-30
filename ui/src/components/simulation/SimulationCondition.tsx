@@ -110,11 +110,16 @@ export default function SimulationCondition({
           )}
           {predictive?.hasOpenPredictiveWorkOrder ? (
             <Link
-              to="/maintenance"
+              to={
+                predictive.openPredictiveWorkOrderId
+                  ? `/maintenance?workOrderId=${predictive.openPredictiveWorkOrderId}`
+                  : `/maintenance?machineId=${predictive.machineId}`
+              }
+              title="Open scheduled work order in Maintenance"
               className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-700 transition-colors hover:bg-blue-100"
             >
               <Wrench className="h-3.5 w-3.5" />
-              <span>Open Work Order</span>
+              <span>Scheduled</span>
             </Link>
           ) : predictive && onScheduleWo ? (
             <button

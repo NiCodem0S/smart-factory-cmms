@@ -44,7 +44,7 @@ import type {
     PredictiveRiskLevel,
 } from '../../types/predictive'
 import Select from '../common/Select'
-import { shortHallPillName } from '../live_dashboard/operations/operationsHelpers'
+import { shortHallName, shortHallPillName } from '../live_dashboard/operations/operationsHelpers'
 import '../live_dashboard/operations/operations-dashboard.css'
 
 const THEME_STORAGE_KEY = 'sf-operations-theme'
@@ -1496,7 +1496,7 @@ export default function AnalyticsPage() {
                                             const lineTooltip = [
                                                 line.productName ?? 'Unassigned product',
                                                 line.productSku,
-                                                showingAllHalls ? shortHallPillName(line.factoryHallName) : null,
+                                                showingAllHalls ? shortHallName(line.factoryHallName) : null,
                                             ]
                                                 .filter(Boolean)
                                                 .join(' · ')
@@ -1953,16 +1953,18 @@ export default function AnalyticsPage() {
                                             Snapshot {new Date(predictiveSummary.lastCalculatedAtUtc).toLocaleTimeString('en-GB')}
                                         </span>
                                     )}
-                                    <button
-                                        type="button"
-                                        disabled={recalculatingPredictive || loadingPredictive}
-                                        onClick={() => void handleSavePredictiveSnapshot()}
-                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold shadow-xs transition-colors cursor-pointer disabled:opacity-50"
-                                        title="Recalculate and persist current machine health scores into MachinePredictions"
-                                    >
-                                        <Sparkles className={`w-3.5 h-3.5 ${recalculatingPredictive ? 'animate-spin' : ''}`} />
-                                        <span>{recalculatingPredictive ? 'Saving…' : 'Save Snapshot'}</span>
-                                    </button>
+                                    {(user?.role === 'SuperAdmin' || user?.role === 'HallAdmin') && (
+                                        <button
+                                            type="button"
+                                            disabled={recalculatingPredictive || loadingPredictive}
+                                            onClick={() => void handleSavePredictiveSnapshot()}
+                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+                                            title="Recalculate and persist current machine health scores into MachinePredictions"
+                                        >
+                                            <Sparkles className={`w-3.5 h-3.5 ${recalculatingPredictive ? 'animate-spin' : ''}`} />
+                                            <span>{recalculatingPredictive ? 'Saving…' : 'Save Snapshot'}</span>
+                                        </button>
+                                    )}
                                 </div>
                             </div>
 
@@ -2088,7 +2090,7 @@ export default function AnalyticsPage() {
                                                     Priority Predictive Watchlist
                                                 </h3>
                                                 <p className="text-[11px] mt-0.5" style={{ color: 'var(--sf-muted)' }}>
-                                                    Sorted lowest health first · dispatch predictive work orders directly
+                                                    Sorted lowest health first
                                                 </p>
                                             </div>
                                             <div
@@ -2168,16 +2170,13 @@ export default function AnalyticsPage() {
                                                                         <span className="text-[10.5px] truncate" style={{ color: 'var(--sf-muted)' }}>
                                                                             {item.productionLineName ?? 'Utility'}
                                                                             {showingAllHalls
-                                                                                ? ` · ${shortHallPillName(item.factoryHallName)}`
+                                                                                ? ` · ${shortHallName(item.factoryHallName)}`
                                                                                 : ''}
                                                                         </span>
                                                                     </div>
                                                                     <div className="text-[11px] mt-0.5 truncate">
                                                                         <span className="font-semibold" style={{ color: tone.fg }}>
                                                                             {item.predictedFailureComponent}
-                                                                        </span>
-                                                                        <span style={{ color: 'var(--sf-muted)' }}>
-                                                                            {' '}· {item.primaryDriver}
                                                                         </span>
                                                                     </div>
                                                                 </div>
@@ -2198,7 +2197,12 @@ export default function AnalyticsPage() {
 
                                                                 {item.hasOpenPredictiveWorkOrder ? (
                                                                     <Link
-                                                                        to="/maintenance"
+                                                                        to={
+                                                                            item.openPredictiveWorkOrderId
+                                                                                ? `/maintenance?workOrderId=${item.openPredictiveWorkOrderId}`
+                                                                                : `/maintenance?machineId=${item.machineId}`
+                                                                        }
+                                                                        title="Open scheduled work order in Maintenance"
                                                                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[10.5px] font-bold"
                                                                         style={{
                                                                             background: 'var(--sf-accent-soft)',
@@ -2207,13 +2211,15 @@ export default function AnalyticsPage() {
                                                                         }}
                                                                     >
                                                                         <Wrench className="w-3 h-3" />
-                                                                        <span>Open Work Order</span>
+                                                                        <span>Scheduled</span>
                                                                     </Link>
                                                                 ) : item.riskLevel !== 'Healthy' ? (
                                                                     <button
                                                                         type="button"
                                                                         disabled={isBusy}
                                                                         onClick={() => void handleSchedulePredictiveWo(item)}
+                                                                        title="Schedule Work Order"
+                                                                        aria-label="Schedule Work Order"
                                                                         className="sf-no-print inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[10.5px] font-bold cursor-pointer disabled:opacity-50"
                                                                     >
                                                                         <Wrench className="w-3 h-3" />

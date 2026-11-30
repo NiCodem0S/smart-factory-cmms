@@ -348,11 +348,12 @@ export default function TeamAccessPage() {
         halls,
     ])
 
-    const canEditSelected = selectedMember
+    const isDemoLocked = Boolean(user?.demoModeEnabled && !user?.isDemoOwner)
+    const canEditSelected = !isDemoLocked && (selectedMember
         ? isSuperAdmin
             ? true
             : selectedMember.role === 'Technician' && !selectedMember.isCurrentUser
-        : false
+        : false)
 
     const effectiveDraftHallId = draftRole === 'SuperAdmin' ? null : draftHallId || null
     const isDirty = Boolean(
@@ -590,11 +591,13 @@ export default function TeamAccessPage() {
 
                     <button
                         type="button"
+                        disabled={isDemoLocked}
                         onClick={openCreateModal}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs cursor-pointer transition-colors"
+                        title={isDemoLocked ? 'User provisioning is locked in public demo mode' : undefined}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
                     >
-                        <UserPlus className="w-3.5 h-3.5" />
-                        <span>Provision Member</span>
+                        {isDemoLocked ? <Lock className="w-3.5 h-3.5" /> : <UserPlus className="w-3.5 h-3.5" />}
+                        <span>{isDemoLocked ? 'Locked in Demo' : 'Provision Member'}</span>
                     </button>
 
                     <button
@@ -737,7 +740,7 @@ export default function TeamAccessPage() {
                                 rosterGroups.map((group, groupIdx) => (
                                     <div key={group.key}>
                                         <div
-                                            className={`sticky top-0 z-10 px-3.5 py-1.5 text-[10px] font-extrabold uppercase tracking-widest flex items-center justify-between backdrop-blur-sm border-b ${groupIdx > 0 ? 'border-t' : ''}`}
+                                            className={`sticky top-0 z-10 px-3.5 py-1.5 text-[10px] font-extrabold uppercase tracking-widest flex items-center backdrop-blur-sm border-b ${groupIdx > 0 ? 'border-t' : ''}`}
                                             style={{
                                                 background: 'color-mix(in srgb, var(--sf-surface-2) 92%, transparent)',
                                                 borderColor: 'var(--sf-border)',
@@ -751,7 +754,6 @@ export default function TeamAccessPage() {
                                                 />
                                                 {group.label}
                                             </span>
-                                            <span className="sf-ops-num">{group.members.length}</span>
                                         </div>
 
                                         <div>
@@ -1386,12 +1388,21 @@ export default function TeamAccessPage() {
                                                                           : '#3b82f6',
                                                                 }}
                                                             />
-                                                            <span className="sf-ops-num text-[11px] font-bold shrink-0" style={{ color: 'var(--sf-muted)' }}>
+                                                            <Link
+                                                                to={`/maintenance?workOrderId=${ticket.id}`}
+                                                                className="sf-ops-num text-[11px] font-bold shrink-0 hover:underline"
+                                                                style={{ color: 'var(--sf-muted)' }}
+                                                                title="Open work order details in Maintenance"
+                                                            >
                                                                 {ticket.ticketNumber}
-                                                            </span>
-                                                            <span className="text-xs font-semibold truncate">
+                                                            </Link>
+                                                            <Link
+                                                                to={`/maintenance?workOrderId=${ticket.id}`}
+                                                                className="text-xs font-semibold truncate hover:underline"
+                                                                title="Open work order details in Maintenance"
+                                                            >
                                                                 {ticket.title}
-                                                            </span>
+                                                            </Link>
                                                         </div>
 
                                                         <div className="flex items-center gap-3 shrink-0 text-[11px]">

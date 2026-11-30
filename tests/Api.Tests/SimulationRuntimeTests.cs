@@ -1,13 +1,10 @@
-using AutoMapper;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using SmartFactoryCMMS.Api.Configuration;
 using SmartFactoryCMMS.Api.Data;
 using SmartFactoryCMMS.Api.DTOs;
 using SmartFactoryCMMS.Api.Helpers.Enums;
-using SmartFactoryCMMS.Api.Mappers;
 using SmartFactoryCMMS.Api.Models;
 using SmartFactoryCMMS.Api.Services;
 using SmartFactoryCMMS.Api.Simulation;
@@ -60,7 +57,6 @@ public sealed class SimulationRuntimeTests
             collection.AddSingleton(Faults);
             collection.AddSingleton<SimulationDiagnostics>(); collection.AddSingleton<TelemetryChannel>();
             collection.AddScoped<ISimulationCheckpointStore, Checkpoints>(); collection.AddSingleton<SimulationOrchestrator>();
-            collection.AddSingleton<IMapper>(new Mapper(new MapperConfiguration(c => c.AddProfile<MachineMappingProfile>(), NullLoggerFactory.Instance)));
             Services = collection.BuildServiceProvider();
         }
         public static async Task<Fixture> Create(bool hosted = true, bool automation = false)

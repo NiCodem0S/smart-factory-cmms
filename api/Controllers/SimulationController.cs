@@ -1,10 +1,10 @@
-using AutoMapper;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using SmartFactoryCMMS.Api.Data;
 using SmartFactoryCMMS.Api.DTOs;
 using SmartFactoryCMMS.Api.Helpers.Enums;
+using SmartFactoryCMMS.Api.Mappers;
 using SmartFactoryCMMS.Api.Models;
 using SmartFactoryCMMS.Api.Services;
 using SmartFactoryCMMS.Api.Services.Abstract;
@@ -15,7 +15,7 @@ namespace SmartFactoryCMMS.Api.Controllers;
 [ApiController]
 [Authorize(Roles = "SuperAdmin,HallAdmin,Technician")]
 [Route("api/simulation")]
-public class SimulationController(ApplicationDbContext db, IUserContext user, IMapper mapper,
+public class SimulationController(ApplicationDbContext db, IUserContext user,
     SimulationOrchestrator runtime, ISimulationStateStore stateStore, SimulationDiagnostics diagnostics,
     TelemetryChannel history, ITelemetryHistoryQueue? streamQueue = null) : ControllerBase
 {
@@ -53,15 +53,15 @@ public class SimulationController(ApplicationDbContext db, IUserContext user, IM
         var info = runtime.Inspect(machine.Id, machine.SimulationEnabled);
         var status = (!available || readError is not null) && info.Status == "Running" ? "Unavailable" : info.Status;
         var error = readError ?? info.Error;
-        if (user.IsTechnician && error is not null)
+        if (!user.IsSuperAdmin && error is not null)
         {
-            error = "Simulation is unavailable. Contact the hall administrator.";
+            error = "Simulation is unavailable. Contact the system administrator.";
         }
 
         return new(machine.Id, machine.Name, machine.FactoryHallId, machine.ProductionLineId, machine.Status,
                     machine.SimulationEnabled, status, error, state,
                     state is null ? null : Math.Max(0, (DateTimeOffset.UtcNow - state.LastTickAtUtc).TotalSeconds),
-                    mapper.Map<SimulationProfileDto>(machine.SimulationProfile), machine.ProductionLine?.Status,
+                    machine.SimulationProfile.ToDto(), machine.ProductionLine?.Status,
                     runtime.AutomationEnabled, machine.AutomaticRepairAtUtc);
     }
 
@@ -87,9 +87,9 @@ public class SimulationController(ApplicationDbContext db, IUserContext user, IM
             : history.Count;
 
         return Ok(new SimulationListDto(available,
-                    user.IsTechnician ? (runtime.ServiceError is null ? null : "Simulation service is unavailable.") : runtime.ServiceError,
+                    !user.IsSuperAdmin ? (runtime.ServiceError is null ? null : "Simulation service is unavailable.") : runtime.ServiceError,
                     result, diagnostics.Dropped, diagnostics.Persisted, diagnostics.PersistenceErrors, queueLength,
-                    diagnostics.LastHistoryWriteAtUtc, user.IsTechnician && diagnostics.LastHistoryError is not null ? "History persistence is unavailable." : diagnostics.LastHistoryError,
+                    diagnostics.LastHistoryWriteAtUtc, !user.IsSuperAdmin && diagnostics.LastHistoryError is not null ? "History persistence is unavailable." : diagnostics.LastHistoryError,
                     runtime.AutomationStatus(machines)));
     }
 
@@ -129,7 +129,7 @@ public class SimulationController(ApplicationDbContext db, IUserContext user, IM
             });
         }
 
-        return Ok(mapper.Map<SimulationProfileDto>(machine.SimulationProfile));
+        return Ok(machine.SimulationProfile.ToDto());
     }
 
     [Authorize(Roles = "SuperAdmin,HallAdmin")]

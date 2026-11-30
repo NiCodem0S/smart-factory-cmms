@@ -1,8 +1,5 @@
 using System.ComponentModel.DataAnnotations;
-using AutoMapper;
-using AutoMapper.QueryableExtensions;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using SmartFactoryCMMS.Api.Configuration;
 using SmartFactoryCMMS.Api.Data;
@@ -221,8 +218,7 @@ public class SimulationModelTests
         Assert.True(context.Model.FindEntityType(typeof(SimulationProfile))!.FindProperty("Version")!.IsConcurrencyToken);
         Assert.True(context.Model.FindEntityType(typeof(SimulationCheckpoint))!.FindProperty("RowVersion")!.IsConcurrencyToken);
 
-        var mapper = new MapperConfiguration(cfg => cfg.AddProfile<MachineMappingProfile>(), NullLoggerFactory.Instance);
-        var sql = context.Machines.ProjectTo<MachineDetailDto>(mapper).ToQueryString();
+        var sql = context.Machines.Select(MachineMapper.ToDetailDtoExpression).ToQueryString();
         Assert.Contains("SimulationProfiles", sql);
         Assert.Contains("SimulationEnabled", sql);
     }

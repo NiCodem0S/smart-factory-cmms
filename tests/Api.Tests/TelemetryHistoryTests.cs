@@ -1,12 +1,9 @@
 using System.Security.Claims;
-using AutoMapper;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using SmartFactoryCMMS.Api.Configuration;
 using SmartFactoryCMMS.Api.Data;
-using SmartFactoryCMMS.Api.Mappers;
 using SmartFactoryCMMS.Api.Models;
 using SmartFactoryCMMS.Api.Repositories;
 using SmartFactoryCMMS.Api.Services;
@@ -22,8 +19,7 @@ public sealed class TelemetryHistoryTests
         if (hall.HasValue) claims.Add(new("hallId", hall.Value.ToString()));
         var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(claims, "Test")) };
         var user = new UserContext(new HttpContextAccessor { HttpContext = context });
-        var mapper = new Mapper(new MapperConfiguration(c => c.AddProfile<MachineMappingProfile>(), NullLoggerFactory.Instance));
-        return new(db, mapper, user, null!, Options.Create(new SimulationOptions()));
+        return new(db, user, null!, Options.Create(new SimulationOptions()));
     }
     private static ApplicationDbContext Memory() => new(new DbContextOptionsBuilder<ApplicationDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
 

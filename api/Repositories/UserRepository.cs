@@ -1,8 +1,8 @@
-using AutoMapper;
 using Microsoft.EntityFrameworkCore;
 using SmartFactoryCMMS.Api.Data;
 using SmartFactoryCMMS.Api.DTOs;
 using SmartFactoryCMMS.Api.Helpers.Enums;
+using SmartFactoryCMMS.Api.Mappers;
 using SmartFactoryCMMS.Api.Models;
 using SmartFactoryCMMS.Api.Repositories.Abstract;
 
@@ -11,12 +11,10 @@ namespace SmartFactoryCMMS.Api.Repositories
     public class UserRepository : IUserRepository
     {
         private readonly ApplicationDbContext _context;
-        private readonly IMapper _mapper;
 
-        public UserRepository(ApplicationDbContext context, IMapper mapper)
+        public UserRepository(ApplicationDbContext context)
         {
             _context = context;
-            _mapper = mapper;
         }
 
         public async Task<User?> GetUserByEmailAsync(string email, CancellationToken ct = default)
@@ -37,7 +35,7 @@ namespace SmartFactoryCMMS.Api.Repositories
                 return null;
             }
 
-            return _mapper.Map<UserDto>(user);
+            return user.ToDto();
         }
 
         public async Task<List<UserDto>> GetUsersAsync(UserRole? role = null, Guid? hallId = null, CancellationToken ct = default)
@@ -60,7 +58,7 @@ namespace SmartFactoryCMMS.Api.Repositories
                 .OrderBy(u => u.FullName)
                 .ToListAsync(ct);
 
-            return _mapper.Map<List<UserDto>>(users);
+            return users.Select(u => u.ToDto()).ToList();
         }
 
         public async Task<bool> EmailExistsAsync(string email, CancellationToken ct = default)

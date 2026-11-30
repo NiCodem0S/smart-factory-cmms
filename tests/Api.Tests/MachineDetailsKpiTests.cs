@@ -1,11 +1,8 @@
-using AutoMapper;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using SmartFactoryCMMS.Api.Configuration;
 using SmartFactoryCMMS.Api.Data;
 using SmartFactoryCMMS.Api.Helpers.Enums;
-using SmartFactoryCMMS.Api.Mappers;
 using SmartFactoryCMMS.Api.Models;
 using SmartFactoryCMMS.Api.Repositories;
 using SmartFactoryCMMS.Api.Services.Abstract;
@@ -32,9 +29,6 @@ public sealed class MachineDetailsKpiTests
         new(new DbContextOptionsBuilder<ApplicationDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
             .Options);
-
-    private static IMapper CreateMapper() =>
-        new MapperConfiguration(cfg => cfg.AddProfile<MachineMappingProfile>(), NullLoggerFactory.Instance).CreateMapper();
 
     [Fact]
     public async Task MachineDetailsComputesRealMtbfWithEpisodeDeduplicationAndScrapRate()
@@ -90,7 +84,6 @@ public sealed class MachineDetailsKpiTests
 
         var repo = new MachineRepository(
             db,
-            CreateMapper(),
             new StubUserContext(UserRole.SuperAdmin, null),
             null!,
             Options.Create(new SimulationOptions()));

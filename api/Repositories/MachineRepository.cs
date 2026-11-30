@@ -1,9 +1,8 @@
-using AutoMapper;
-using AutoMapper.QueryableExtensions;
 using Microsoft.EntityFrameworkCore;
 using SmartFactoryCMMS.Api.Data;
 using SmartFactoryCMMS.Api.DTOs;
 using SmartFactoryCMMS.Api.Helpers.Enums;
+using SmartFactoryCMMS.Api.Mappers;
 using SmartFactoryCMMS.Api.Models;
 using SmartFactoryCMMS.Api.Repositories.Abstract;
 using SmartFactoryCMMS.Api.Services;
@@ -14,7 +13,7 @@ using SmartFactoryCMMS.Api.Configuration;
 
 namespace SmartFactoryCMMS.Api.Repositories;
 
-public class MachineRepository(ApplicationDbContext db, IMapper mapper, IUserContext user, SimulationOrchestrator runtime,
+public class MachineRepository(ApplicationDbContext db, IUserContext user, SimulationOrchestrator runtime,
     IOptions<SimulationOptions> options) : IMachineRepository
 {
     private IQueryable<Machine> AccessibleMachines
@@ -39,14 +38,14 @@ public class MachineRepository(ApplicationDbContext db, IMapper mapper, IUserCon
         {
             TotalCount = await query.CountAsync(ct), PageNumber = page, PageSize = pageSize,
             Data = await query.OrderBy(m => m.Id).Skip((page - 1) * pageSize).Take(pageSize)
-                .ProjectTo<MachineListDto>(mapper.ConfigurationProvider).ToListAsync(ct)
+                .Select(MachineMapper.ToListDtoExpression).ToListAsync(ct)
         };
     }
 
     public async Task<MachineDetailDto?> GetMachineDetailsAsync(Guid id, CancellationToken ct = default)
     {
         var detail = await AccessibleMachines.AsNoTracking().AsSplitQuery().Where(m => m.Id == id)
-            .ProjectTo<MachineDetailDto>(mapper.ConfigurationProvider).SingleOrDefaultAsync(ct);
+            .Select(MachineMapper.ToDetailDtoExpression).SingleOrDefaultAsync(ct);
 
         if (detail is null) return null;
 
@@ -109,7 +108,7 @@ public class MachineRepository(ApplicationDbContext db, IMapper mapper, IUserCon
         if (line is null || !SimulationActor.From(user).CanRead(line.FactoryHallId))
             throw new SimulationRequestException(404, "Production line not found.");
         return await AccessibleMachines.AsNoTracking().Where(m => m.ProductionLineId == id).OrderBy(m => m.OrderInLine)
-            .ProjectTo<MachineProductionLineDto>(mapper.ConfigurationProvider).ToListAsync(ct);
+            .Select(MachineMapper.ToProductionLineDtoExpression).ToListAsync(ct);
     }
 
     public Task<bool> UpdateMachineTresholds(List<CreateAlertThresholdDto> thresholds, Guid id, CancellationToken ct = default) =>
@@ -122,7 +121,7 @@ public class MachineRepository(ApplicationDbContext db, IMapper mapper, IUserCon
     {
         if (!await AccessibleMachines.AnyAsync(m => m.Id == id, ct)) throw new SimulationRequestException(404, "Machine not found.");
         return await db.TelemetryRead.Where(t => t.MachineId == id).OrderByDescending(t => t.Timestamp).Take(limit)
-            .ProjectTo<TelemetryReadDto>(mapper.ConfigurationProvider).ToListAsync(ct);
+            .Select(MachineMapper.ToTelemetryReadDtoExpression).ToListAsync(ct);
     }
 
     public async Task<TelemetrySeriesDto> GetMachineTelemetrySeriesAsync(Guid id, int windowMinutes, CancellationToken ct = default)
@@ -136,7 +135,7 @@ public class MachineRepository(ApplicationDbContext db, IMapper mapper, IUserCon
         var bucketSeconds = windowMinutes == 1 ? 0 : (int)Math.Ceiling(windowMinutes * 60d / 720);
         var samples = await TelemetryHistoryQuery.Build(db, id, from, to, bucketSeconds)
             .OrderBy(t => t.Timestamp).ThenBy(t => t.Id)
-            .ProjectTo<TelemetryReadDto>(mapper.ConfigurationProvider).ToListAsync(ct);
+            .Select(MachineMapper.ToTelemetryReadDtoExpression).ToListAsync(ct);
         return new(new DateTimeOffset(from), new DateTimeOffset(to), options.Value.HistorySampleIntervalSeconds, bucketSeconds, samples);
     }
 

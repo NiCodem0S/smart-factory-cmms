@@ -1,7 +1,7 @@
-using AutoMapper;
 using Microsoft.EntityFrameworkCore;
 using SmartFactoryCMMS.Api.Data;
 using SmartFactoryCMMS.Api.DTOs;
+using SmartFactoryCMMS.Api.Mappers;
 using SmartFactoryCMMS.Api.Models;
 using SmartFactoryCMMS.Api.Repositories.Abstract;
 using SmartFactoryCMMS.Api.Services;
@@ -12,13 +12,11 @@ namespace SmartFactoryCMMS.Api.Repositories
     public class FactoryHallRepository : IFactoryHallRepository
     {
         private readonly ApplicationDbContext _context;
-        private readonly IMapper _mapper;
         private readonly IUserContext _userContext;
 
-        public FactoryHallRepository(ApplicationDbContext context, IMapper mapper, IUserContext userContext)
+        public FactoryHallRepository(ApplicationDbContext context, IUserContext userContext)
         {
             _context = context;
-            _mapper = mapper;
             _userContext = userContext;
         }
 
@@ -38,7 +36,7 @@ namespace SmartFactoryCMMS.Api.Repositories
                 }
             }
             var factoryHalls = await query.ToListAsync(ct);
-            return _mapper.Map<List<FactoryHallDto>>(factoryHalls);
+            return factoryHalls.Select(h => h.ToDto()).ToList();
         }
         public async Task<FactoryHallDto?> GetFactoryHallByIdAsync(Guid id, CancellationToken ct = default)
         {
@@ -52,7 +50,7 @@ namespace SmartFactoryCMMS.Api.Repositories
 
             if (factoryHall == null) return null;
 
-            return _mapper.Map<FactoryHallDto>(factoryHall);
+            return factoryHall.ToDto();
         }
     }
 }

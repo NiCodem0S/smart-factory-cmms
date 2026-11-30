@@ -36,7 +36,8 @@ public sealed record PredictiveMachineItemDto(
     int Incidents7d,
     int CriticalIncidents7d,
     bool HasOpenPredictiveWorkOrder,
-    DateTime CalculatedAtUtc);
+    DateTime CalculatedAtUtc,
+    Guid? OpenPredictiveWorkOrderId = null);
 
 public sealed record PredictiveHealthOverviewDto(
     PredictiveSummaryDto Summary,

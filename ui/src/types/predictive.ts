@@ -38,6 +38,7 @@ export interface PredictiveMachineItem {
     incidents7d: number
     criticalIncidents7d: number
     hasOpenPredictiveWorkOrder: boolean
+    openPredictiveWorkOrderId?: string | null
     calculatedAtUtc: string
 }
 

@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using SmartFactoryCMMS.Api.Data;
 using SmartFactoryCMMS.Api.DTOs;
@@ -26,6 +27,7 @@ public sealed class IncidentsController(ApplicationDbContext db, IUserContext us
         (user.IsSuperAdmin || (user.Role is UserRole.HallAdmin or UserRole.Technician && user.FactoryHallId is not null));
 
     [HttpGet]
+    [EnableRateLimiting("heavy-reports")]
     public async Task<ActionResult<IncidentHistoryResponseDto>> GetHistory(
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 15,
@@ -58,8 +60,8 @@ public sealed class IncidentsController(ApplicationDbContext db, IUserContext us
         var normalizedRange = (range ?? "7d").Trim().ToLowerInvariant();
         if (normalizedRange == "all" && db.Database.IsRelational())
         {
-            // Full-archive queries get an extended, bounded SQL timeout (60s) to protect the connection pool.
-            db.Database.SetCommandTimeout(60);
+            // Keep full-archive SQL timeout strictly bounded (25s) to protect the VPS connection pool.
+            db.Database.SetCommandTimeout(25);
         }
 
         DateTime? cutoffUtc = normalizedRange switch

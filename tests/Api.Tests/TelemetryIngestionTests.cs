@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using AutoMapper;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -10,7 +9,6 @@ using SmartFactoryCMMS.Api.Data;
 using SmartFactoryCMMS.Api.DTOs;
 using SmartFactoryCMMS.Api.Helpers.Enums;
 using SmartFactoryCMMS.Api.Hubs;
-using SmartFactoryCMMS.Api.Mappers;
 using SmartFactoryCMMS.Api.Models;
 using SmartFactoryCMMS.Api.Services;
 using SmartFactoryCMMS.Api.Services.Abstract;
@@ -116,8 +114,6 @@ public sealed class TelemetryIngestionTests
             services.AddSingleton<TelemetryIngestionService>();
             services.AddSingleton<DeviceWatchdogService>();
             services.AddSingleton<TelemetryPersister>();
-            services.AddSingleton<IMapper>(new Mapper(
-                new MapperConfiguration(c => c.AddProfile<MachineMappingProfile>(), NullLoggerFactory.Instance)));
             Services = services.BuildServiceProvider();
         }
 
@@ -411,5 +407,47 @@ public sealed class TelemetryIngestionTests
         Assert.Equal(3, f.Queue.Acknowledged.Count);
         var rows = await f.QueryAsync(db => db.TelemetryRead.Where(t => t.MachineId == f.RealMachineId).ToListAsync());
         Assert.Equal(2, rows.Count);
+    }
+
+    [Fact]
+    public async Task IngestRejectsOldBackfillExtremeCountersAndInvalidLatency()
+    {
+        await using var f = await Fixture.CreateAsync();
+
+        // Backfill older than 1 hour rejected
+        var oldEx = await Assert.ThrowsAsync<SimulationRequestException>(() =>
+            f.Ingestion.IngestAsync(f.RawDeviceKey, new TelemetryIngestRequestDto
+            {
+                TimestampUtc = DateTimeOffset.UtcNow.AddHours(-2),
+                Temperature = 55.0
+            }));
+        Assert.Equal(400, oldEx.StatusCode);
+
+        // Extreme ProducedDelta rejected cleanly (400 instead of OverflowException 500)
+        var deltaEx = await Assert.ThrowsAsync<SimulationRequestException>(() =>
+            f.Ingestion.IngestAsync(f.RawDeviceKey, new TelemetryIngestRequestDto
+            {
+                Temperature = 55.0,
+                ProducedDelta = 50_000
+            }));
+        Assert.Equal(400, deltaEx.StatusCode);
+
+        // Extreme TotalProduced jump rejected
+        var jumpEx = await Assert.ThrowsAsync<SimulationRequestException>(() =>
+            f.Ingestion.IngestAsync(f.RawDeviceKey, new TelemetryIngestRequestDto
+            {
+                Temperature = 55.0,
+                TotalProduced = 500_000
+            }));
+        Assert.Equal(400, jumpEx.StatusCode);
+
+        // Negative or excessive latency rejected
+        var latEx = await Assert.ThrowsAsync<SimulationRequestException>(() =>
+            f.Ingestion.IngestAsync(f.RawDeviceKey, new TelemetryIngestRequestDto
+            {
+                Temperature = 55.0,
+                NetworkLatencyMs = -5
+            }));
+        Assert.Equal(400, latEx.StatusCode);
     }
 }

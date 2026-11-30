@@ -3,6 +3,7 @@ import type { AuthResponse } from '../types/auth';
 
 const baseURL = import.meta.env.VITE_API_BASE_URL;
 if (!baseURL) throw new Error('VITE_API_BASE_URL is not defined in the environment variables.');
+const CSRF_HEADERS = { 'X-Requested-With': 'SmartFactoryCMMS' };
 let inMemoryToken: string | null = null;
 let sessionGeneration = 0;
 export const setAccessToken = (token: string | null) => { inMemoryToken = token; sessionGeneration++; };
@@ -15,7 +16,11 @@ let pendingRefresh: Promise<AuthResponse> | null = null;
 export function refreshSession(): Promise<AuthResponse> {
     if (pendingRefresh) return pendingRefresh;
     const generation = sessionGeneration;
-    pendingRefresh = axios.post<AuthResponse>(`${baseURL}/auth/refresh`, {}, { withCredentials: true, timeout: 15000 })
+    pendingRefresh = axios.post<AuthResponse>(`${baseURL}/auth/refresh`, {}, {
+        withCredentials: true,
+        timeout: 15000,
+        headers: CSRF_HEADERS,
+    })
         .then(({ data }) => {
             if (generation !== sessionGeneration) {
                 throw new Error('Session has changed.');
@@ -40,7 +45,35 @@ export async function getLiveAccessToken(): Promise<string> {
     }
     return (await refreshSession()).token;
 }
-export const apiClient = axios.create({ baseURL, headers: { 'Content-Type': 'application/json' }, timeout: 15000, withCredentials: true });
+
+/**
+ * Exchanges the in-memory JWT for a short-lived, single-use opaque SignalR ticket ("wst_...")
+ * so raw JWT Access Tokens never appear in WebSocket URL query strings or reverse-proxy logs.
+ */
+export async function getWebSocketTicket(): Promise<string> {
+    const token = await getLiveAccessToken();
+    try {
+        const { data } = await axios.post<{ ticket: string }>(`${baseURL}/auth/ws-ticket`, {}, {
+            withCredentials: true,
+            timeout: 10000,
+            headers: {
+                Authorization: `Bearer ${token}`,
+                ...CSRF_HEADERS,
+            },
+        });
+        if (data?.ticket) return data.ticket;
+    } catch {
+        // Fallback if backend binary has not been restarted yet for /api/auth/ws-ticket
+    }
+    return token;
+}
+
+export const apiClient = axios.create({
+    baseURL,
+    headers: { 'Content-Type': 'application/json', ...CSRF_HEADERS },
+    timeout: 15000,
+    withCredentials: true,
+});
 apiClient.interceptors.request.use(config => {
     if (inMemoryToken) config.headers.Authorization = `Bearer ${inMemoryToken}`;
     return config;

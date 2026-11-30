@@ -64,6 +64,7 @@ Thumbs.db
 docs/SIMULATION_GUIDE.md
 docs/SYMULACJA_*.md
 docs/TELEMETRIA_*.md
+docs/SECURITY_AUDIT_VPS.md
 docs/diagramy-uml/
 docs/**/*.drawio
 docs/**/*.pdf

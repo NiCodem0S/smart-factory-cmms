@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using SmartFactoryCMMS.Api.Configuration;
 using SmartFactoryCMMS.Api.Data;
@@ -28,10 +29,15 @@ public sealed class TelemetryIngestionService(
     ITelemetryHistoryQueue historyQueue,
     IHubContext<TelemetryHub> hub,
     IOptions<SimulationOptions> options,
-    ILogger<TelemetryIngestionService> logger)
+    ILogger<TelemetryIngestionService> logger,
+    IMemoryCache? memoryCache = null)
 {
     public const int MaxBatchSamples = 100;
+    public const int MaxProducedDeltaPerSample = 10_000;
+    public const int MaxTotalProducedJumpPerSample = 100_000;
+    public const int MaxAdditionalMetricsBytes = 4_096;
     private const int MaxSamplesPerMinutePerDevice = 180;
+    private static readonly TimeSpan InvalidKeyCacheTtl = TimeSpan.FromSeconds(15);
     private const double TempDeadbandC = 0.5;
     private const double VibDeadbandMmS = 0.1;
     private const double PowerDeadbandKw = 1.0;
@@ -77,7 +83,18 @@ public sealed class TelemetryIngestionService(
             throw new SimulationRequestException(400, $"At most {MaxBatchSamples} telemetry samples may be sent per request.");
         }
 
-        var keyHash = DeviceKeyService.Hash(rawDeviceKey.Trim());
+        var trimmedKey = rawDeviceKey.Trim();
+        if (trimmedKey.Length > 256)
+        {
+            throw new SimulationRequestException(401, "Invalid or revoked device API key.");
+        }
+
+        var keyHash = DeviceKeyService.Hash(trimmedKey);
+        var invalidKeyCacheKey = $"iot:invalid-key:{keyHash}";
+        if (memoryCache is not null && memoryCache.TryGetValue(invalidKeyCacheKey, out _))
+        {
+            throw new SimulationRequestException(401, "Invalid or revoked device API key.");
+        }
 
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
@@ -89,6 +106,7 @@ public sealed class TelemetryIngestionService(
 
         if (machine is null)
         {
+            memoryCache?.Set(invalidKeyCacheKey, true, InvalidKeyCacheTtl);
             throw new SimulationRequestException(401, "Invalid or revoked device API key.");
         }
 
@@ -117,13 +135,25 @@ public sealed class TelemetryIngestionService(
 
         foreach (var sample in ordered)
         {
-            if (sample.TotalProduced.HasValue && sample.TotalProduced.Value >= currentProduced)
+            if (sample.TotalProduced.HasValue)
             {
-                currentProduced = sample.TotalProduced.Value;
+                if (sample.TotalProduced.Value > currentProduced)
+                {
+                    if ((long)sample.TotalProduced.Value - currentProduced > MaxTotalProducedJumpPerSample)
+                    {
+                        throw new SimulationRequestException(400, $"TotalProduced jump exceeds the maximum allowed increment of {MaxTotalProducedJumpPerSample} per sample.");
+                    }
+                    currentProduced = sample.TotalProduced.Value;
+                }
             }
             else if (sample.ProducedDelta.HasValue && sample.ProducedDelta.Value > 0)
             {
-                currentProduced = checked(currentProduced + sample.ProducedDelta.Value);
+                var nextProduced = (long)currentProduced + sample.ProducedDelta.Value;
+                if (nextProduced > int.MaxValue)
+                {
+                    throw new SimulationRequestException(400, "TotalProduced counter overflow.");
+                }
+                currentProduced = (int)nextProduced;
             }
 
             var evaluation = EvaluateStatus(currentStatus, sample, thresholds);
@@ -135,6 +165,10 @@ public sealed class TelemetryIngestionService(
             var additionalJson = sample.AdditionalMetrics is { Count: > 0 }
                 ? JsonSerializer.Serialize(sample.AdditionalMetrics)
                 : null;
+            if (additionalJson is not null && Encoding.UTF8.GetByteCount(additionalJson) > MaxAdditionalMetricsBytes)
+            {
+                throw new SimulationRequestException(400, $"AdditionalMetrics payload exceeds {MaxAdditionalMetricsBytes} bytes.");
+            }
 
             var telemetryRow = new TelemetryRead
             {
@@ -345,14 +379,29 @@ public sealed class TelemetryIngestionService(
         {
             throw new SimulationRequestException(400, "Telemetry timestamp cannot be more than 5 minutes in the future.");
         }
-        if (ts < now.AddDays(-7))
+        if (ts < now.AddHours(-1))
         {
-            throw new SimulationRequestException(400, "Telemetry timestamp cannot be older than 7 days.");
+            throw new SimulationRequestException(400, "Telemetry timestamp cannot be older than 1 hour.");
         }
 
         ValidateFinite(dto.Temperature, "Temperature", -273.15, 2000);
         ValidateFinite(dto.Vibration, "Vibration", 0, 100000);
         ValidateFinite(dto.PowerLoadKw, "PowerLoadKw", 0, 1000000);
+
+        if (dto.NetworkLatencyMs.HasValue && (dto.NetworkLatencyMs.Value < 0 || dto.NetworkLatencyMs.Value > 60_000))
+        {
+            throw new SimulationRequestException(400, "NetworkLatencyMs must be between 0 and 60000 ms.");
+        }
+
+        if (dto.ProducedDelta.HasValue && (dto.ProducedDelta.Value < 0 || dto.ProducedDelta.Value > MaxProducedDeltaPerSample))
+        {
+            throw new SimulationRequestException(400, $"ProducedDelta must be between 0 and {MaxProducedDeltaPerSample}.");
+        }
+
+        if (dto.TotalProduced.HasValue && dto.TotalProduced.Value < 0)
+        {
+            throw new SimulationRequestException(400, "TotalProduced cannot be negative.");
+        }
 
         if (dto.AdditionalMetrics is not null)
         {
@@ -524,15 +573,15 @@ public sealed class TelemetryIngestionService(
 
         if (active.Any(m => m.Status is MachineStatus.Error or MachineStatus.Offline or MachineStatus.Maintenance))
         {
-            line.Status = ProductionLinePolicy.Halted;
+            line.TransitionStatus(ProductionLinePolicy.Halted);
         }
         else if (active.Any(m => m.Status == MachineStatus.Warning))
         {
-            line.Status = ProductionLinePolicy.Warning;
+            line.TransitionStatus(ProductionLinePolicy.Warning);
         }
         else if (line.Status == ProductionLinePolicy.Warning)
         {
-            line.Status = ProductionLinePolicy.Running;
+            line.TransitionStatus(ProductionLinePolicy.Running);
         }
     }
 }

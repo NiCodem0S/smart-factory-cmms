@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Identity;
+using SmartFactoryCMMS.Api.Configuration;
 using SmartFactoryCMMS.Api.Models;
 using SmartFactoryCMMS.Api.Helpers.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -7,22 +8,162 @@ namespace SmartFactoryCMMS.Api.Data
 {
     public static class DatabaseSeeder
     {
-        public static void Seed(ApplicationDbContext context)
+        public const string DefaultSiteName = "Smart Factory Warsaw - Plant 1";
+        public const string DefaultTimezone = "Europe/Warsaw";
+        public const string DefaultCurrency = "PLN";
+        public const decimal DefaultPeakPowerLimitMw = 2.5m;
+        public const int DefaultRetentionDays = 30;
+        public const string DemoSeedPassword = "TestPassword123!";
+
+        public static readonly IReadOnlySet<string> BaselineDemoEmails = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "admin@smartfactory.com",
+            "kierownik.hala1@smartfactory.com",
+            "kierownik.hala2@smartfactory.com",
+            "technician@smartfactory.com",
+            "technician.hala2@smartfactory.com"
+        };
+
+        public static readonly IReadOnlySet<string> BaselineHallNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Hala Główna A (Automotive & Battery Assembly)",
+            "Hala B (Obróbka Skrawaniem & Spawalnia)"
+        };
+
+        public static readonly IReadOnlySet<string> BaselineShiftNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Shift A (Morning)",
+            "Shift B (Afternoon)",
+            "Shift C (Night)"
+        };
+
+        public static readonly IReadOnlySet<string> BaselineProductSkus = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "PROD-EV-BAT75",
+            "PROD-ENG-V6ALU",
+            "PROD-CHS-FR400"
+        };
+
+        public static readonly IReadOnlySet<string> BaselineLineNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "EV Battery Pack Assembly",
+            "Engine Block CNC Machining",
+            "Chassis Frame Welding & Coating"
+        };
+
+        public static readonly IReadOnlySet<string> BaselineMachineSerials = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "CF01-2024", "LW02-2023", "WB03-2023", "TD04-2024", "QC05-2023", "TR06-2024",
+            "RL11-2023", "MC12-2022", "RD13-2023", "HP14-2024", "CMM15-2023",
+            "SC21-2023", "SW22-2022", "DC23-2023", "TO24-2021", "US25-2023",
+            "AC01-2022", "CH01-2022", "DE02-2023", "HPU02-2023"
+        };
+
+        public static void SeedOwnerAccount(ApplicationDbContext context, DemoModeOptions options)
+        {
+            if (string.IsNullOrWhiteSpace(options.OwnerEmail) || string.IsNullOrWhiteSpace(options.OwnerPassword))
+            {
+                return;
+            }
+
+            var normalizedEmail = options.OwnerEmail.Trim().ToLowerInvariant();
+            if (BaselineDemoEmails.Contains(normalizedEmail))
+            {
+                throw new InvalidOperationException(
+                    "DemoMode:OwnerEmail must not reuse one of the public demo accounts.");
+            }
+
+            if (options.OwnerPassword.Length < 12)
+            {
+                throw new InvalidOperationException(
+                    "DemoMode:OwnerPassword must be at least 12 characters long.");
+            }
+
+            var hasher = new PasswordHasher<User>();
+            var displayName = string.IsNullOrWhiteSpace(options.OwnerFullName)
+                ? "Plant Owner"
+                : options.OwnerFullName.Trim();
+
+            var owner = context.Users.FirstOrDefault(u => u.Email.ToLower() == normalizedEmail);
+            if (owner is null)
+            {
+                owner = new User
+                {
+                    Id = Guid.NewGuid(),
+                    FullName = displayName,
+                    Email = normalizedEmail,
+                    Role = UserRole.SuperAdmin,
+                    FactoryHallId = null,
+                    IsActive = true
+                };
+                owner.PasswordHash = hasher.HashPassword(owner, options.OwnerPassword);
+                context.Users.Add(owner);
+            }
+            else
+            {
+                owner.FullName = displayName;
+                owner.Email = normalizedEmail;
+                owner.Role = UserRole.SuperAdmin;
+                owner.FactoryHallId = null;
+                owner.IsActive = true;
+                owner.PasswordHash = hasher.HashPassword(owner, options.OwnerPassword);
+            }
+
+            context.SaveChanges();
+        }
+
+        public static void EnsureDemoAccounts(ApplicationDbContext context, FactoryHall hall1, FactoryHall hall2)
         {
             var passwordHasher = new PasswordHasher<User>();
-            const string seedPassword = "TestPassword123!";
 
+            void UpsertDemoUser(string email, string fullName, UserRole role, Guid? hallId)
+            {
+                var existing = context.Users.FirstOrDefault(u => u.Email.ToLower() == email);
+                if (existing is null)
+                {
+                    var created = new User
+                    {
+                        FullName = fullName,
+                        Email = email,
+                        Role = role,
+                        FactoryHallId = hallId,
+                        IsActive = true
+                    };
+                    created.PasswordHash = passwordHasher.HashPassword(created, DemoSeedPassword);
+                    context.Users.Add(created);
+                }
+                else
+                {
+                    existing.FullName = fullName;
+                    existing.Role = role;
+                    existing.FactoryHallId = hallId;
+                    existing.IsActive = true;
+                    existing.PasswordHash = passwordHasher.HashPassword(existing, DemoSeedPassword);
+                }
+            }
+
+            UpsertDemoUser("admin@smartfactory.com", "David Martinez", UserRole.SuperAdmin, null);
+            UpsertDemoUser("kierownik.hala1@smartfactory.com", "Marek Mickiewicz", UserRole.HallAdmin, hall1.Id);
+            UpsertDemoUser("kierownik.hala2@smartfactory.com", "Piotr Nowak", UserRole.HallAdmin, hall2.Id);
+            UpsertDemoUser("technician@smartfactory.com", "Anna Smith", UserRole.Technician, hall1.Id);
+            UpsertDemoUser("technician.hala2@smartfactory.com", "Tomasz Wiśniewski", UserRole.Technician, hall2.Id);
+            context.SaveChanges();
+        }
+
+        public static void Seed(ApplicationDbContext context)
+        {
             // 1. Seed system settings
             if (!context.SystemSettings.Any())
             {
                 context.SystemSettings.Add(new SystemSettings
                 {
-                    SiteName = "Smart Factory Warsaw - Plant 1",
-                    Timezone = "Europe/Warsaw",
-                    Currency = "PLN",
-                    PeakPowerLimitMw = 2.5m,
-                    RawTelemetryRetentionDays = 30,
-                    EnableEmailAlerts = true
+                    SiteName = DefaultSiteName,
+                    Timezone = DefaultTimezone,
+                    Currency = DefaultCurrency,
+                    PeakPowerLimitMw = DefaultPeakPowerLimitMw,
+                    RawTelemetryRetentionDays = DefaultRetentionDays,
+                    EnableEmailAlerts = true,
+                    SimulationAutomationEnabled = true
                 });
             }
 
@@ -48,132 +189,20 @@ namespace SmartFactoryCMMS.Api.Data
             if (!context.FactoryHalls.Any(h => h.Name.Contains("Hala B"))) context.FactoryHalls.Add(hall2);
             context.SaveChanges();
 
-            // Normalize legacy roles in raw SQL before EF queries UserRole enum
-            context.Database.ExecuteSqlRaw(@"
-                UPDATE [Users] SET [Role] = 'SuperAdmin' WHERE [Role] = 'Admin' OR [Role] IS NULL;
-            ");
-
-            // 4. Seed users with roles and hall assignments
-            // 4.1 SuperAdmin (Global access, no single hall attached)
-            User? adminUser = context.Users.FirstOrDefault(u => u.Email == "admin@smartfactory.com");
-            if (adminUser == null)
+            // Normalize legacy 'Admin' role in raw SQL before EF queries UserRole enum
+            if (context.Database.IsRelational())
             {
-                adminUser = new User
-                {
-                    FullName = "John Doe",
-                    Email = "admin@smartfactory.com",
-                    PasswordHash = passwordHasher.HashPassword(null!, seedPassword),
-                    Role = UserRole.SuperAdmin,
-                    FactoryHallId = null,
-                    IsActive = true
-                };
-                context.Users.Add(adminUser);
-            }
-            else
-            {
-                adminUser.Role = UserRole.SuperAdmin;
-                adminUser.FactoryHallId = null;
-                adminUser.PasswordHash = passwordHasher.HashPassword(null!, seedPassword);
-                adminUser.IsActive = true;
+                context.Database.ExecuteSqlRaw(@"
+                    UPDATE [Users] SET [Role] = 'SuperAdmin' WHERE [Role] = 'Admin';
+                ");
             }
 
-            // 4.2 HallAdmin for Hall 1
-            User? hall1Admin = context.Users.FirstOrDefault(u => u.Email == "kierownik.hala1@smartfactory.com");
-            if (hall1Admin == null)
-            {
-                hall1Admin = new User
-                {
-                    FullName = "Marek Mickiewicz",
-                    Email = "kierownik.hala1@smartfactory.com",
-                    PasswordHash = passwordHasher.HashPassword(null!, seedPassword),
-                    Role = UserRole.HallAdmin,
-                    FactoryHallId = hall1.Id,
-                    IsActive = true
-                };
-                context.Users.Add(hall1Admin);
-            }
-            else
-            {
-                hall1Admin.Role = UserRole.HallAdmin;
-                hall1Admin.FactoryHallId = hall1.Id;
-                hall1Admin.PasswordHash = passwordHasher.HashPassword(null!, seedPassword);
-                hall1Admin.IsActive = true;
-            }
-
-            // 4.3 HallAdmin for Hall 2
-            User? hall2Admin = context.Users.FirstOrDefault(u => u.Email == "kierownik.hala2@smartfactory.com");
-            if (hall2Admin == null)
-            {
-                hall2Admin = new User
-                {
-                    FullName = "Piotr Nowak",
-                    Email = "kierownik.hala2@smartfactory.com",
-                    PasswordHash = passwordHasher.HashPassword(null!, seedPassword),
-                    Role = UserRole.HallAdmin,
-                    FactoryHallId = hall2.Id,
-                    IsActive = true
-                };
-                context.Users.Add(hall2Admin);
-            }
-            else
-            {
-                hall2Admin.Role = UserRole.HallAdmin;
-                hall2Admin.FactoryHallId = hall2.Id;
-                hall2Admin.PasswordHash = passwordHasher.HashPassword(null!, seedPassword);
-                hall2Admin.IsActive = true;
-            }
-
-            // 4.4 Technician for Hall 1
-            User? technicianUser = context.Users.FirstOrDefault(u => u.Email == "technician@smartfactory.com");
-            if (technicianUser == null)
-            {
-                technicianUser = new User
-                {
-                    FullName = "Anna Smith",
-                    Email = "technician@smartfactory.com",
-                    PasswordHash = passwordHasher.HashPassword(null!, seedPassword),
-                    Role = UserRole.Technician,
-                    FactoryHallId = hall1.Id,
-                    IsActive = true
-                };
-                context.Users.Add(technicianUser);
-            }
-            else
-            {
-                technicianUser.Role = UserRole.Technician;
-                technicianUser.FactoryHallId = hall1.Id;
-                technicianUser.PasswordHash = passwordHasher.HashPassword(null!, seedPassword);
-                technicianUser.IsActive = true;
-            }
-
-            // 4.5 Technician for Hall 2
-            User? technicianUser2 = context.Users.FirstOrDefault(u => u.Email == "technician.hala2@smartfactory.com");
-            if (technicianUser2 == null)
-            {
-                technicianUser2 = new User
-                {
-                    FullName = "Tomasz Wiśniewski",
-                    Email = "technician.hala2@smartfactory.com",
-                    PasswordHash = passwordHasher.HashPassword(null!, seedPassword),
-                    Role = UserRole.Technician,
-                    FactoryHallId = hall2.Id,
-                    IsActive = true
-                };
-                context.Users.Add(technicianUser2);
-            }
-            else
-            {
-                technicianUser2.Role = UserRole.Technician;
-                technicianUser2.FactoryHallId = hall2.Id;
-                technicianUser2.PasswordHash = passwordHasher.HashPassword(null!, seedPassword);
-                technicianUser2.IsActive = true;
-            }
-
-            context.SaveChanges();
+            // 4. Seed 5 public demo accounts with roles and hall assignments
+            EnsureDemoAccounts(context, hall1, hall2);
 
             // Refresh references
-            adminUser = context.Users.First(u => u.Email == "admin@smartfactory.com");
-            technicianUser = context.Users.First(u => u.Email == "technician@smartfactory.com");
+            var adminUser = context.Users.First(u => u.Email == "admin@smartfactory.com");
+            var technicianUser = context.Users.First(u => u.Email == "technician@smartfactory.com");
             shiftA = context.WorkShifts.First(s => s.Name == "Shift A (Morning)");
             shiftB = context.WorkShifts.First(s => s.Name == "Shift B (Afternoon)");
             shiftC = context.WorkShifts.First(s => s.Name == "Shift C (Night)");

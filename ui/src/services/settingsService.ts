@@ -2,6 +2,8 @@ import axios from 'axios'
 import { apiClient } from './apiClient'
 import type {
     ActiveSessionItem,
+    DemoAutoHealResult,
+    DemoResetResult,
     PlantSystemSettings,
     SettingsHallItem,
     SettingsOverview,
@@ -109,5 +111,15 @@ export async function deleteSettingsHall(hallId: string): Promise<void> {
 
 export async function triggerTelemetryRetentionPurge(): Promise<TelemetryPurgeResult> {
     const { data } = await apiClient.post<TelemetryPurgeResult>('/settings/retention/purge')
+    return data
+}
+
+export async function triggerDemoAutoHeal(): Promise<DemoAutoHealResult> {
+    const { data } = await apiClient.post<DemoAutoHealResult>('/settings/demo/auto-heal')
+    return data
+}
+
+export async function triggerDemoSoftReset(): Promise<DemoResetResult> {
+    const { data } = await apiClient.post<DemoResetResult>('/settings/demo/reset')
     return data
 }

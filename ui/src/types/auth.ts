@@ -8,6 +8,8 @@ export interface User {
     factoryHallId?: string | null;
     factoryHallName?: string | null;
     isActive: boolean;
+    demoModeEnabled?: boolean;
+    isDemoOwner?: boolean;
 }
 
 export interface LoginCredentials {

@@ -46,13 +46,40 @@ public sealed record SettingsRuntimeHealthDto(
     DateTime? OldestTelemetryUtc,
     DateTime? NewestTelemetryUtc);
 
+public sealed record DemoModeStatusDto(
+    bool IsEnabled,
+    bool IsDemoOwner,
+    int AutoHealIntervalMinutes,
+    int HaltedLineHealMinutes,
+    int SoftResetIntervalHours,
+    DateTime? LastAutoHealAtUtc,
+    DateTime? LastSoftResetAtUtc,
+    DateTime? NextSoftResetAtUtc);
+
+public sealed record DemoAutoHealResultDto(
+    int HealedLinesCount,
+    int HealedMachinesCount,
+    DateTime ExecutedAtUtc);
+
+public sealed record DemoResetResultDto(
+    int RemovedExtraUsers,
+    int RemovedExtraMachines,
+    int RemovedExtraLines,
+    int RemovedExtraProducts,
+    int RemovedExtraHalls,
+    int RemovedExtraWorkOrders,
+    int ResetProfilesCount,
+    int HealedLinesCount,
+    DateTime ExecutedAtUtc);
+
 public sealed record SettingsOverviewDto(
     SettingsProfileDto Profile,
     IReadOnlyList<ActiveSessionDto> Sessions,
     PlantSystemSettingsDto PlantSettings,
     IReadOnlyList<SettingsHallItemDto> Halls,
     SettingsRuntimeHealthDto? RuntimeHealth,
-    DateTime GeneratedAtUtc);
+    DateTime GeneratedAtUtc,
+    DemoModeStatusDto? DemoMode = null);
 
 public sealed record UpdateOwnProfileDto(
     string FullName,

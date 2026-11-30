@@ -21,7 +21,7 @@ public class SimulationOptions : IValidatableObject
     [Range(1, 8760)]
     public int TelemetryCleanupIntervalHours { get; set; } = 24;
     [Range(1, 100000)]
-    public int TelemetryCleanupBatchSize { get; set; } = 5000;
+    public int TelemetryCleanupBatchSize { get; set; } = 500;
     [Range(1, 10000)]
     public int HistoryBatchSize { get; set; } = 100;
 

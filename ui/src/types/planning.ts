@@ -16,6 +16,11 @@ export interface PlanningLineAssignment {
     currentProductId: string | null
     currentProductName: string | null
     currentProductSku: string | null
+    bottleneckCycleSeconds?: number
+    targetUnitsPerShift?: number
+    referenceShiftHours?: number
+    unitsLogged7d?: number
+    oee7dPercent?: number | null
 }
 
 export interface PlanningShift {

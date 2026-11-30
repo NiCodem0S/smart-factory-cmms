@@ -6,6 +6,7 @@ using SmartFactoryCMMS.Api.Data;
 using SmartFactoryCMMS.Api.DTOs;
 using SmartFactoryCMMS.Api.Helpers.Enums;
 using SmartFactoryCMMS.Api.Models;
+using SmartFactoryCMMS.Api.Security;
 using SmartFactoryCMMS.Api.Services.Abstract;
 
 namespace SmartFactoryCMMS.Api.Controllers;
@@ -14,8 +15,12 @@ namespace SmartFactoryCMMS.Api.Controllers;
 [Authorize(Roles = "SuperAdmin,HallAdmin,Technician")]
 [Route("api/planning")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class PlanningController(ApplicationDbContext db, IUserContext user) : ControllerBase
+public sealed class PlanningController(
+    ApplicationDbContext db,
+    IUserContext user,
+    IDemoModeService? demoMode = null) : ControllerBase
 {
+    private IDemoModeService Demo => demoMode ?? DemoModeService.Disabled;
     private bool HasAccess() =>
         user.IsAuthenticated &&
         (user.IsSuperAdmin || (user.Role is UserRole.HallAdmin or UserRole.Technician && user.FactoryHallId is not null));
@@ -57,11 +62,20 @@ public sealed class PlanningController(ApplicationDbContext db, IUserContext use
                 l.Status,
                 FactoryHallName = l.FactoryHall.Name,
                 StationCount = l.Machines.Count(m => m.IsActive),
+                BottleneckCycleSeconds = l.Machines
+                    .Where(m => m.IsActive && m.CycleTimeSeconds > 0)
+                    .Select(m => (double?)m.CycleTimeSeconds)
+                    .Max() ?? 0.0,
                 l.CurrentProductId,
                 ProductName = l.CurrentProduct != null ? l.CurrentProduct.Name : null,
                 ProductSku = l.CurrentProduct != null ? l.CurrentProduct.SKUNumber : null
             })
             .ToListAsync(ct);
+
+        var lineMachineMap = await db.Machines.AsNoTracking()
+            .Where(m => m.IsActive && m.ProductionLineId != null && (!effectiveHallId.HasValue || m.FactoryHallId == effectiveHallId.Value))
+            .Select(m => new { m.Id, LineId = m.ProductionLineId!.Value })
+            .ToDictionaryAsync(x => x.Id, x => x.LineId, ct);
 
         var productsRaw = await db.Products.AsNoTracking()
             .OrderBy(p => p.Name)
@@ -100,7 +114,7 @@ public sealed class PlanningController(ApplicationDbContext db, IUserContext use
             .Select(g => new { ShiftId = g.Key, Units = g.Sum(x => (long)x.GoodParts) })
             .ToDictionaryAsync(x => x.ShiftId, x => x.Units, ct);
 
-        var shiftTotalLogs = await db.ProductionLogs.AsNoTracking()
+        var shiftTotalLogs = await prodLogQuery
             .GroupBy(p => p.ShiftId)
             .Select(g => new { ShiftId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.ShiftId, x => x.Count, ct);
@@ -134,15 +148,71 @@ public sealed class PlanningController(ApplicationDbContext db, IUserContext use
             p.LineNames.Count,
             p.LineNames)).ToList();
 
-        var lines = linesRaw.Select(l => new PlanningLineAssignmentDto(
-            l.Id,
-            l.Name,
-            l.FactoryHallName,
-            l.Status,
-            l.StationCount,
-            l.CurrentProductId,
-            l.ProductName,
-            l.ProductSku)).ToList();
+        var prodLogs7dByMachine = await prodLogQuery
+            .Where(p => p.Timestamp >= from7d && p.Timestamp <= nowUtc)
+            .GroupBy(p => p.MachineId)
+            .Select(g => new
+            {
+                MachineId = g.Key,
+                LogCount = g.Count(),
+                GoodParts = g.Sum(x => (long)x.GoodParts),
+                DefectiveParts = g.Sum(x => (long)x.DefectiveParts),
+                ActiveSeconds = g.Sum(x => (long)x.ActiveOperatingSeconds),
+                IdealCycleSum = g.Sum(x => x.IdealCycleTimeSeconds > 0 && x.AverageCycleTimeSeconds > 0 ? x.IdealCycleTimeSeconds.Value : 0m),
+                ActualCycleSum = g.Sum(x => x.IdealCycleTimeSeconds > 0 && x.AverageCycleTimeSeconds > 0 ? x.AverageCycleTimeSeconds.Value : 0m)
+            })
+            .ToListAsync(ct);
+
+        var lineStats7d = prodLogs7dByMachine
+            .Where(x => lineMachineMap.ContainsKey(x.MachineId))
+            .GroupBy(x => lineMachineMap[x.MachineId])
+            .ToDictionary(
+                g => g.Key,
+                g =>
+                {
+                    var logCount = g.Sum(x => x.LogCount);
+                    var good = g.Sum(x => x.GoodParts);
+                    var def = g.Sum(x => x.DefectiveParts);
+                    var activeSec = g.Sum(x => x.ActiveSeconds);
+                    var ideal = (double)g.Sum(x => x.IdealCycleSum);
+                    var actual = (double)g.Sum(x => x.ActualCycleSum);
+                    double? oee = null;
+                    if (logCount > 0)
+                    {
+                        var avail = Math.Clamp(activeSec / (logCount * 28_800.0), 0, 1);
+                        var perf = ideal > 0 && actual > 0 ? Math.Clamp(ideal / actual, 0, 1) : 1.0;
+                        var total = good + def;
+                        var qual = total > 0 ? Math.Clamp((double)good / total, 0, 1) : 1.0;
+                        oee = Math.Round(avail * perf * qual * 100.0, 1);
+                    }
+                    return (GoodParts: good, Oee: oee);
+                });
+
+        var activeShift = shifts.FirstOrDefault(s => s.IsActiveNow) ?? shifts.FirstOrDefault();
+        var referenceShiftHours = activeShift?.DurationHours is > 0 ? activeShift.DurationHours : 8.0;
+
+        var lines = linesRaw.Select(l =>
+        {
+            var hasStats = lineStats7d.TryGetValue(l.Id, out var stats);
+            var targetPerShift = l.BottleneckCycleSeconds > 0
+                ? (int)Math.Floor((referenceShiftHours * 3600.0) / l.BottleneckCycleSeconds)
+                : 0;
+
+            return new PlanningLineAssignmentDto(
+                l.Id,
+                l.Name,
+                l.FactoryHallName,
+                l.Status,
+                l.StationCount,
+                l.CurrentProductId,
+                l.ProductName,
+                l.ProductSku,
+                Math.Round(l.BottleneckCycleSeconds, 1),
+                targetPerShift,
+                referenceShiftHours,
+                hasStats ? stats.GoodParts : 0,
+                hasStats ? stats.Oee : null);
+        }).ToList();
 
         return Ok(new PlanningOverviewDto(
             products,
@@ -196,6 +266,20 @@ public sealed class PlanningController(ApplicationDbContext db, IUserContext use
         var product = await db.Products.Include(p => p.ProductionLines).SingleOrDefaultAsync(p => p.Id == id, ct);
         if (product is null) return NotFound(new { message = "Product not found." });
 
+        if (Demo.IsRestricted(user) && DatabaseSeeder.BaselineProductSkus.Contains(product.SKUNumber))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                message = "Core demo catalog products are read-only in public demo mode."
+            });
+        }
+
+        // Prevent cross-hall tampering: HallAdmin cannot edit products actively assigned to another hall's line
+        if (!user.IsSuperAdmin && product.ProductionLines.Any(l => l.FactoryHallId != user.FactoryHallId))
+        {
+            return Forbid();
+        }
+
         var sku = request.SkuNumber.Trim().ToUpperInvariant();
         var duplicate = await db.Products.AsNoTracking()
             .AnyAsync(p => p.Id != id && p.SKUNumber.ToUpper() == sku, ct);
@@ -209,7 +293,10 @@ public sealed class PlanningController(ApplicationDbContext db, IUserContext use
         product.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
         await db.SaveChangesAsync(ct);
 
-        var lineNames = product.ProductionLines.Select(l => l.Name).ToList();
+        var lineNames = product.ProductionLines
+            .Where(l => user.IsSuperAdmin || l.FactoryHallId == user.FactoryHallId)
+            .Select(l => l.Name)
+            .ToList();
         return Ok(new PlanningProductDto(product.Id, product.Name, product.SKUNumber, product.Description, lineNames.Count, lineNames));
     }
 
@@ -219,6 +306,14 @@ public sealed class PlanningController(ApplicationDbContext db, IUserContext use
     {
         var product = await db.Products.SingleOrDefaultAsync(p => p.Id == id, ct);
         if (product is null) return NotFound(new { message = "Product not found." });
+
+        if (Demo.IsRestricted(user) && DatabaseSeeder.BaselineProductSkus.Contains(product.SKUNumber))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                message = "Core demo catalog products cannot be deleted in public demo mode."
+            });
+        }
 
         // Explicitly unassign lines in scope before deleting (matches SetNull FK cleanly even in InMemory tests)
         var assignedLines = await db.ProductionLines.Where(l => l.CurrentProductId == id).ToListAsync(ct);
@@ -250,6 +345,11 @@ public sealed class PlanningController(ApplicationDbContext db, IUserContext use
             return NotFound(new { message = "Production line not found." });
         }
 
+        if (line.CurrentProductId.HasValue && line.CurrentProductId != request.ProductId)
+        {
+            return Conflict(new { message = "A production line is built for its dedicated product and cannot be reassigned." });
+        }
+
         if (request.ProductId.HasValue)
         {
             var exists = await db.Products.AsNoTracking().AnyAsync(p => p.Id == request.ProductId.Value, ct);
@@ -267,6 +367,13 @@ public sealed class PlanningController(ApplicationDbContext db, IUserContext use
         [FromBody] UpsertShiftRequestDto request,
         CancellationToken ct = default)
     {
+        if (Demo.IsRestricted(user))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                message = "Work shift schedules are locked in public demo mode."
+            });
+        }
         if (!ModelState.IsValid) return ValidationProblem(ModelState);
         if (!TryParseTime(request.StartTime, out var start) || !TryParseTime(request.EndTime, out var end))
         {
@@ -306,6 +413,13 @@ public sealed class PlanningController(ApplicationDbContext db, IUserContext use
         [FromBody] UpsertShiftRequestDto request,
         CancellationToken ct = default)
     {
+        if (Demo.IsRestricted(user))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                message = "Work shift schedules are locked in public demo mode."
+            });
+        }
         if (!ModelState.IsValid) return ValidationProblem(ModelState);
         if (!TryParseTime(request.StartTime, out var start) || !TryParseTime(request.EndTime, out var end))
         {
@@ -330,6 +444,14 @@ public sealed class PlanningController(ApplicationDbContext db, IUserContext use
     [HttpDelete("shifts/{id:guid}")]
     public async Task<IActionResult> DeleteShift(Guid id, CancellationToken ct = default)
     {
+        if (Demo.IsRestricted(user))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                message = "Work shift schedules are locked in public demo mode."
+            });
+        }
+
         var shift = await db.WorkShifts.SingleOrDefaultAsync(s => s.Id == id, ct);
         if (shift is null) return NotFound(new { message = "Shift not found." });
 

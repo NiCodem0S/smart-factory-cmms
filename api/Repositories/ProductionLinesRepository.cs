@@ -1,8 +1,7 @@
-using AutoMapper;
-using AutoMapper.QueryableExtensions;
 using Microsoft.EntityFrameworkCore;
 using SmartFactoryCMMS.Api.Data;
 using SmartFactoryCMMS.Api.DTOs;
+using SmartFactoryCMMS.Api.Mappers;
 using SmartFactoryCMMS.Api.Models;
 using SmartFactoryCMMS.Api.Repositories.Abstract;
 using SmartFactoryCMMS.Api.Services;
@@ -11,7 +10,7 @@ using SmartFactoryCMMS.Api.Simulation;
 
 namespace SmartFactoryCMMS.Api.Repositories;
 
-public class ProductionLinesRepository(ApplicationDbContext db, IMapper mapper, IFactoryHallRepository halls,
+public class ProductionLinesRepository(ApplicationDbContext db, IFactoryHallRepository halls,
     IUserContext user, SimulationOrchestrator runtime) : IProductionLinesRepository
 {
     public async Task<List<ProductionLineDto>?> GetProductionLinesByHallsId(Guid? hallsId, CancellationToken ct = default)
@@ -28,7 +27,7 @@ public class ProductionLinesRepository(ApplicationDbContext db, IMapper mapper, 
             if (!hallExists) return null;
             query = query.Where(l => l.FactoryHallId == hallsId.Value);
         }
-        return await query
+        var lines = await query
             .OrderBy(l => l.OrderInHall ?? int.MaxValue)
             .ThenBy(l => l.Name)
             .Select(l => new ProductionLineDto
@@ -63,6 +62,23 @@ public class ProductionLinesRepository(ApplicationDbContext db, IMapper mapper, 
                     .ToList()
             })
             .ToListAsync(ct);
+
+        foreach (var line in lines)
+        {
+            if (line.LastStatusChangedAt.HasValue)
+            {
+                line.LastStatusChangedAt = DateTime.SpecifyKind(line.LastStatusChangedAt.Value, DateTimeKind.Utc);
+            }
+            foreach (var machine in line.Machines)
+            {
+                if (machine.LastStatusChangedAt.HasValue)
+                {
+                    machine.LastStatusChangedAt = DateTime.SpecifyKind(machine.LastStatusChangedAt.Value, DateTimeKind.Utc);
+                }
+            }
+        }
+
+        return lines;
     }
 
     public async Task<ProductionLineDto> CreateProductionLineAsync(CreateProductionLineDto dto, CancellationToken ct = default)
@@ -71,11 +87,22 @@ public class ProductionLinesRepository(ApplicationDbContext db, IMapper mapper, 
         actor.RequireAdmin(); actor.RequireHall(dto.FactoryHallId);
         if (await halls.GetFactoryHallByIdAsync(dto.FactoryHallId, ct) is null)
             throw new SimulationRequestException(404, "Factory hall not found.");
-        var line = mapper.Map<ProductionLine>(dto);
-        line.Id = Guid.NewGuid(); line.Status = ProductionLinePolicy.Halted;
+
+        if (dto.CurrentProductId.HasValue)
+        {
+            var productExists = await db.Products.AsNoTracking().AnyAsync(p => p.Id == dto.CurrentProductId.Value, ct);
+            if (!productExists)
+                throw new SimulationRequestException(404, "Selected product was not found.");
+        }
+
+        var line = dto.ToEntity();
+        line.Id = Guid.NewGuid();
+        line.Status = ProductionLinePolicy.Halted;
+        line.LastStatusChangedAt = DateTime.UtcNow;
+        line.CurrentProductId = dto.CurrentProductId;
         db.ProductionLines.Add(line);
         await db.SaveChangesAsync(ct);
-        return mapper.Map<ProductionLineDto>(line);
+        return line.ToDto();
     }
 
     public async Task<bool> StopProductionLineAsync(Guid id, CancellationToken ct = default)
@@ -87,6 +114,6 @@ public class ProductionLinesRepository(ApplicationDbContext db, IMapper mapper, 
     public async Task<(bool Success, string Message, ProductionLineDto? Line)> StartProductionLineAsync(Guid id, CancellationToken ct = default)
     {
         var line = await runtime.SetLineAsync(id, SimulationActor.From(user), start: true, ct);
-        return (true, "Production line started.", mapper.Map<ProductionLineDto>(line));
+        return (true, "Production line started.", line.ToDto());
     }
 }

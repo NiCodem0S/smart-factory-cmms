@@ -359,10 +359,7 @@ public sealed partial class SimulationOrchestrator(
             var states = line.Machines.Where(m => m.IsActive).Select(m =>
                 (_workers.TryGetValue(m.Id, out var worker) ? worker.State.MachineStatus : m.Status, IsRunning(m.Id))).ToArray();
             var target = _forcedHalts.Contains(line.Id) ? ProductionLinePolicy.Halted : ProductionLinePolicy.Evaluate(line.Status, states);
-            if (line.Status != target)
-            {
-                line.Status = target;
-            }
+            line.TransitionStatus(target);
 
             _lineStatuses[line.Id] = target;
         }
@@ -436,7 +433,7 @@ public sealed partial class SimulationOrchestrator(
                 // so even a stale SQL Running flag never restarts production without an operator.
                 if (!_initialized && ProductionLinePolicy.IsProducing(line.Status))
                 {
-                    line.Status = ProductionLinePolicy.Halted;
+                    line.TransitionStatus(ProductionLinePolicy.Halted);
                     _forcedHalts.Add(line.Id);
                 }
                 _lineStatuses[line.Id] = line.Status;

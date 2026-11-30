@@ -1,14 +1,13 @@
 using System.Security.Claims;
-using AutoMapper;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging.Abstractions;
 using SmartFactoryCMMS.Api.Data;
+using SmartFactoryCMMS.Api.DTOs;
 using SmartFactoryCMMS.Api.Helpers.Enums;
-using SmartFactoryCMMS.Api.Mappers;
 using SmartFactoryCMMS.Api.Models;
 using SmartFactoryCMMS.Api.Repositories;
 using SmartFactoryCMMS.Api.Services;
+using SmartFactoryCMMS.Api.Simulation;
 using Xunit;
 
 namespace SmartFactoryCMMS.Api.Tests;
@@ -32,10 +31,9 @@ public sealed class ProductionLinesTests
         db.AddRange(hallA, hallB, line1, line2, m2, m1, retired, otherMachine);
         await db.SaveChangesAsync();
 
-        var mapper = CreateMapper();
         var superAdmin = CreateUser("SuperAdmin", null);
-        var hallRepo = new FactoryHallRepository(db, mapper, superAdmin);
-        var linesRepo = new ProductionLinesRepository(db, mapper, hallRepo, superAdmin, null!);
+        var hallRepo = new FactoryHallRepository(db, superAdmin);
+        var linesRepo = new ProductionLinesRepository(db, hallRepo, superAdmin, null!);
 
         using var cts = new CancellationTokenSource();
         var scoped = await linesRepo.GetProductionLinesByHallsId(hallA.Id, cts.Token);
@@ -54,12 +52,46 @@ public sealed class ProductionLinesTests
         Assert.Null(missing);
     }
 
+    [Fact]
+    public async Task CreateProductionLinePersistsDedicatedProductAndRejectsUnknownProduct()
+    {
+        using var db = Memory();
+        var hall = new FactoryHall { Id = Guid.NewGuid(), Name = "Hall A" };
+        var product = new Product { Id = Guid.NewGuid(), Name = "Inverter Core", SKUNumber = "INV-100" };
+        db.AddRange(hall, product);
+        await db.SaveChangesAsync();
+
+        var superAdmin = CreateUser("SuperAdmin", null);
+        var hallRepo = new FactoryHallRepository(db, superAdmin);
+        var linesRepo = new ProductionLinesRepository(db, hallRepo, superAdmin, null!);
+
+        var created = await linesRepo.CreateProductionLineAsync(new CreateProductionLineDto
+        {
+            Name = "Inverter Line 1",
+            FactoryHallId = hall.Id,
+            CurrentProductId = product.Id,
+            OrderInHall = 1
+        });
+
+        Assert.Equal(product.Id, created.CurrentProductId);
+        Assert.Equal(ProductionLinePolicy.Halted, created.Status);
+        Assert.NotNull(created.LastStatusChangedAt);
+
+        var persisted = await db.ProductionLines.AsNoTracking().SingleAsync(l => l.Id == created.Id);
+        Assert.Equal(product.Id, persisted.CurrentProductId);
+
+        var ex = await Assert.ThrowsAsync<SimulationRequestException>(() =>
+            linesRepo.CreateProductionLineAsync(new CreateProductionLineDto
+            {
+                Name = "Invalid Line",
+                FactoryHallId = hall.Id,
+                CurrentProductId = Guid.NewGuid()
+            }));
+        Assert.Equal(404, ex.StatusCode);
+    }
+
     private static ApplicationDbContext Memory() => new(new DbContextOptionsBuilder<ApplicationDbContext>()
         .UseInMemoryDatabase(Guid.NewGuid().ToString("N")).Options);
-
-    private static IMapper CreateMapper() => new Mapper(new MapperConfiguration(
-        cfg => cfg.AddMaps(typeof(ProductionLinesMappingProfile).Assembly),
-        NullLoggerFactory.Instance));
 
     private static UserContext CreateUser(string role, Guid? hallId)
     {

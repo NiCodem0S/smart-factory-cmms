@@ -130,7 +130,7 @@ public sealed class DeviceWatchdogService(
                 var lines = await db.ProductionLines.Where(l => affectedLines.Contains(l.Id)).ToListAsync(ct);
                 foreach (var line in lines)
                 {
-                    line.Status = ProductionLinePolicy.Halted;
+                    line.TransitionStatus(ProductionLinePolicy.Halted);
                 }
             }
 

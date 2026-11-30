@@ -12,17 +12,8 @@ namespace SmartFactoryCMMS.Api.Models
 
         [Required]
         [MaxLength(50)]
-        private string _status = "Offline";  // e.g. "Running", "vzHalted", "Maintenance", "Warning"
-        public string Status 
-        { 
-            get => _status; 
-            set
-            {
-                _status = value;
-                LastStatusChangedAt = DateTime.UtcNow;
-            }
-        } 
-        
+        public string Status { get; set; } = "Offline";
+
         public int? OrderInHall { get; set; }
         public DateTime? LastStatusChangedAt { get; set; } = DateTime.UtcNow;
 
@@ -33,5 +24,19 @@ namespace SmartFactoryCMMS.Api.Models
         public FactoryHall FactoryHall { get; set; } = null!;
 
         public ICollection<Machine> Machines { get; set; } = new List<Machine>();
+
+        /// Updates operational status and stamps LastStatusChangedAt only on actual state transitions,
+        /// preventing EF Core materialization or idempotent writes from resetting line uptime to 0.
+        public bool TransitionStatus(string nextStatus, DateTime? nowUtc = null)
+        {
+            if (string.Equals(Status, nextStatus, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            Status = nextStatus;
+            LastStatusChangedAt = nowUtc ?? DateTime.UtcNow;
+            return true;
+        }
     }
 }

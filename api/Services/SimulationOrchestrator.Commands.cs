@@ -1,12 +1,12 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
-using AutoMapper;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using SmartFactoryCMMS.Api.Data;
 using SmartFactoryCMMS.Api.DTOs;
 using SmartFactoryCMMS.Api.Helpers.Enums;
 using SmartFactoryCMMS.Api.Hubs;
+using SmartFactoryCMMS.Api.Mappers;
 using SmartFactoryCMMS.Api.Models;
 using SmartFactoryCMMS.Api.Simulation;
 
@@ -372,7 +372,7 @@ public sealed partial class SimulationOrchestrator
             }
             if (machine.TelemetrySource == TelemetrySource.RealDevice)
             {
-                services.GetRequiredService<IMapper>().Map(dto, machine);
+                dto.ApplyTo(machine);
                 machine.ExternalDeviceId = string.IsNullOrWhiteSpace(dto.ExternalDeviceId) ? null : dto.ExternalDeviceId.Trim();
                 if (dto.ExpectedIntervalSeconds.HasValue)
                     machine.ExpectedIntervalSeconds = Math.Clamp(dto.ExpectedIntervalSeconds.Value, 1, 86400);
@@ -401,7 +401,7 @@ public sealed partial class SimulationOrchestrator
                 profile.Preset = SimulationPreset.Custom;
                 Validator.ValidateObject(profile, new ValidationContext(profile), true);
             }
-            services.GetRequiredService<IMapper>().Map(dto, machine);
+            dto.ApplyTo(machine);
             SimulationProfileFactory.SynchronizeNominalProperties(machine);
             ValidateThresholds(dto.AlertThresholds);
             ApplyThresholds(db, machine, dto.AlertThresholds);
@@ -522,18 +522,12 @@ public sealed partial class SimulationOrchestrator
                         ? m.Status == MachineStatus.Warning
                         : _workers[m.Id].State.MachineStatus == MachineStatus.Warning);
                 var status = warning ? ProductionLinePolicy.Warning : ProductionLinePolicy.Running;
-                if (line.Status != status)
-                {
-                    line.Status = status;
-                }
+                line.TransitionStatus(status);
             }
             else
             {
                 _forcedHalts.Add(id);
-                if (line.Status != ProductionLinePolicy.Halted)
-                {
-                    line.Status = ProductionLinePolicy.Halted;
-                }
+                line.TransitionStatus(ProductionLinePolicy.Halted);
             }
             _lineStatuses[id] = line.Status;
             try

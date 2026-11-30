@@ -23,7 +23,6 @@ import { useAuth } from '../../context/AuthContext'
 import { useFactory } from '../../context/FactoryContext'
 import { NavigationContext } from '../../context/NavigationContext'
 import {
-    assignLineProduct,
     createProduct,
     createShift,
     deleteProduct,
@@ -35,7 +34,7 @@ import {
 import { simulationError } from '../../services/simulationService'
 import type { PlanningOverview, PlanningProduct, PlanningShift } from '../../types/planning'
 import Select from '../common/Select'
-import { shortHallPillName } from '../live_dashboard/operations/operationsHelpers'
+import { shortHallName, shortHallPillName } from '../live_dashboard/operations/operationsHelpers'
 import '../live_dashboard/operations/operations-dashboard.css'
 
 const THEME_STORAGE_KEY = 'sf-operations-theme'
@@ -189,19 +188,6 @@ export default function ProductsShiftsPage() {
         try {
             await deleteProduct(p.id)
             showToast(`Deleted ${p.skuNumber}`)
-            await loadOverview(undefined, true)
-        } catch (err) {
-            showToast(simulationError(err))
-        } finally {
-            setBusyId(null)
-        }
-    }
-
-    const handleLineChangeover = async (lineId: string, productId: string) => {
-        setBusyId(lineId)
-        try {
-            await assignLineProduct(lineId, productId || null)
-            showToast('Line product assignment updated')
             await loadOverview(undefined, true)
         } catch (err) {
             showToast(simulationError(err))
@@ -469,67 +455,152 @@ export default function ProductsShiftsPage() {
                         <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] gap-3.5">
                             {/* Left: Line Product Changeover + Product Catalog */}
                             <div className="space-y-3.5">
-                                {/* Active Line Changeover */}
+                                {/* Dedicated Lines & Shift Capacity */}
                                 <section className="sf-ops-card p-4 sm:p-5 space-y-3">
-                                    <div>
+                                    <div className="flex items-center justify-between gap-2 flex-wrap">
                                         <h2 className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
                                             <Factory className="w-3.5 h-3.5" style={{ color: 'var(--sf-accent)' }} />
-                                            Line Product Assignments (Changeover)
+                                            Dedicated Lines & Shift Capacity
                                         </h2>
-                                        <p className="text-[11px] mt-0.5" style={{ color: 'var(--sf-muted)' }}>
-                                            Switch the active SKU running on each production line
-                                        </p>
+                                        <span className="sf-ops-num text-[11px] font-semibold" style={{ color: 'var(--sf-muted)' }}>
+                                            {lines.length} {lines.length === 1 ? 'line' : 'lines'}
+                                        </span>
                                     </div>
 
-                                    <div className="space-y-2">
-                                        {lines.map(line => (
-                                            <div
-                                                key={line.lineId}
-                                                className="rounded-xl border px-3.5 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3"
-                                                style={{ background: 'var(--sf-surface-2)', borderColor: 'var(--sf-border)' }}
-                                            >
-                                                <div className="min-w-0">
-                                                    <Link
-                                                        to={`/production/${line.lineId}`}
-                                                        className="text-xs font-bold hover:underline inline-flex items-center gap-1 truncate"
+                                    {lines.length === 0 ? (
+                                        <div className="py-8 text-center text-xs" style={{ color: 'var(--sf-muted)' }}>
+                                            No production lines configured in this scope.
+                                        </div>
+                                    ) : (
+                                        <div className="space-y-2">
+                                            {lines.map(line => {
+                                                const stLower = line.status.toLowerCase()
+                                                const stColor =
+                                                    stLower === 'running'
+                                                        ? 'var(--sf-running)'
+                                                        : stLower === 'warning'
+                                                          ? 'var(--sf-warning)'
+                                                          : stLower === 'halted' || stLower === 'error'
+                                                            ? 'var(--sf-error)'
+                                                            : 'var(--sf-muted)'
+                                                const stBg =
+                                                    stLower === 'running'
+                                                        ? 'var(--sf-running-bg)'
+                                                        : stLower === 'warning'
+                                                          ? 'var(--sf-warning-bg)'
+                                                          : stLower === 'halted' || stLower === 'error'
+                                                            ? 'var(--sf-error-bg)'
+                                                            : 'var(--sf-surface)'
+                                                const oee = line.oee7dPercent ?? null
+                                                const oeeColor =
+                                                    oee === null
+                                                        ? 'var(--sf-muted)'
+                                                        : oee >= 85
+                                                          ? 'var(--sf-running)'
+                                                          : oee >= 72
+                                                            ? 'var(--sf-warning)'
+                                                            : 'var(--sf-error)'
+                                                const shiftHours = line.referenceShiftHours ?? 8
+                                                const targetShift = line.targetUnitsPerShift ?? 0
+                                                const output7d = line.unitsLogged7d ?? 0
+                                                const cycleSec = line.bottleneckCycleSeconds ?? 0
+
+                                                return (
+                                                    <div
+                                                        key={line.lineId}
+                                                        className="rounded-xl border px-3.5 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3"
+                                                        style={{ background: 'var(--sf-surface-2)', borderColor: 'var(--sf-border)' }}
                                                     >
-                                                        <span>{line.lineName}</span>
-                                                        <ArrowUpRight className="w-3 h-3 opacity-55" />
-                                                    </Link>
-                                                    <div className="text-[11px]" style={{ color: 'var(--sf-muted)' }}>
-                                                        {line.stationCount} stations · {line.status}
-                                                        {showingAllHalls ? ` · ${shortHallPillName(line.factoryHallName)}` : ''}
+                                                        <div className="min-w-0 space-y-1">
+                                                            <div className="flex items-center gap-2 flex-wrap">
+                                                                <Link
+                                                                    to={`/production/${line.lineId}`}
+                                                                    className="text-xs font-extrabold hover:underline inline-flex items-center gap-1 truncate"
+                                                                >
+                                                                    <span>{line.lineName}</span>
+                                                                    <ArrowUpRight className="w-3 h-3 opacity-55 shrink-0" />
+                                                                </Link>
+                                                                <span
+                                                                    className="text-[10px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded-md leading-none shrink-0"
+                                                                    style={{ background: stBg, color: stColor }}
+                                                                >
+                                                                    {line.status}
+                                                                </span>
+                                                                {showingAllHalls && (
+                                                                    <span
+                                                                        className="text-[10.5px] font-semibold"
+                                                                        style={{ color: 'var(--sf-muted)' }}
+                                                                    >
+                                                                        {shortHallName(line.factoryHallName)}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+
+                                                            <div className="flex items-center gap-2 flex-wrap text-[11px]">
+                                                                <span
+                                                                    className="inline-flex items-center gap-1 font-semibold truncate"
+                                                                    style={{ color: 'var(--sf-text-2)' }}
+                                                                >
+                                                                    <Package className="w-3 h-3 shrink-0" style={{ color: 'var(--sf-accent)' }} />
+                                                                    <span className="truncate">
+                                                                        {line.currentProductName ?? 'No Dedicated Product'}
+                                                                    </span>
+                                                                </span>
+                                                                {line.currentProductSku && (
+                                                                    <span
+                                                                        className="sf-ops-num text-[10px] font-bold px-1.5 py-0.5 rounded border leading-none shrink-0"
+                                                                        style={{
+                                                                            background: 'var(--sf-surface)',
+                                                                            borderColor: 'var(--sf-border)',
+                                                                            color: 'var(--sf-accent)',
+                                                                        }}
+                                                                    >
+                                                                        {line.currentProductSku}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        </div>
+
+                                                        <div className="flex items-center gap-4 sm:gap-5 shrink-0 ml-auto">
+                                                            <div
+                                                                className="text-right"
+                                                                title={
+                                                                    cycleSec > 0
+                                                                        ? `Theoretical output per ${shiftHours}h shift at ${cycleSec.toFixed(1)}s bottleneck cycle`
+                                                                        : 'Assign machines with cycle times to calculate shift capacity'
+                                                                }
+                                                            >
+                                                                <div className="text-[9.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--sf-muted)' }}>
+                                                                    Target / {shiftHours}h
+                                                                </div>
+                                                                <div className="sf-ops-num text-xs font-extrabold">
+                                                                    {targetShift > 0 ? `${targetShift.toLocaleString('en-GB')} pcs` : '—'}
+                                                                </div>
+                                                            </div>
+
+                                                            <div className="text-right">
+                                                                <div className="text-[9.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--sf-muted)' }}>
+                                                                    7d Output
+                                                                </div>
+                                                                <div className="sf-ops-num text-xs font-extrabold">
+                                                                    {output7d > 0 ? `${output7d.toLocaleString('en-GB')} pcs` : '—'}
+                                                                </div>
+                                                            </div>
+
+                                                            <div className="text-right min-w-[44px]">
+                                                                <div className="text-[9.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--sf-muted)' }}>
+                                                                    7d OEE
+                                                                </div>
+                                                                <div className="sf-ops-num text-xs font-black" style={{ color: oeeColor }}>
+                                                                    {oee !== null ? `${oee.toFixed(1)}%` : '—'}
+                                                                </div>
+                                                            </div>
+                                                        </div>
                                                     </div>
-                                                </div>
-
-                                                {canManageProducts ? (
-                                                    <select
-                                                        value={line.currentProductId ?? ''}
-                                                        disabled={busyId === line.lineId}
-                                                        onChange={e => void handleLineChangeover(line.lineId, e.target.value)}
-                                                        className="px-2.5 py-1.5 rounded-lg border text-xs font-semibold outline-none cursor-pointer max-w-[260px]"
-                                                        style={{
-                                                            background: 'var(--sf-surface)',
-                                                            borderColor: 'var(--sf-border-strong)',
-                                                            color: 'var(--sf-text)',
-                                                        }}
-                                                        aria-label={`Assign product for ${line.lineName}`}
-                                                    >
-                                                        <option value="">Unassigned</option>
-                                                        {products.map(p => (
-                                                            <option key={p.id} value={p.id}>
-                                                                {p.name} ({p.skuNumber})
-                                                            </option>
-                                                        ))}
-                                                    </select>
-                                                ) : (
-                                                    <span className="text-xs font-semibold" style={{ color: 'var(--sf-text-2)' }}>
-                                                        {line.currentProductName ?? 'Unassigned'}
-                                                    </span>
-                                                )}
-                                            </div>
-                                        ))}
-                                    </div>
+                                                )
+                                            })}
+                                        </div>
+                                    )}
                                 </section>
 
                                 {/* Product Catalog */}

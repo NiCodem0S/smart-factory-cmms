@@ -33,6 +33,15 @@ export function shortHallCode(hallName: string, index: number): string {
     return `H${index + 1}`
 }
 
+export function shortHallName(hallName: string): string {
+    const match =
+        hallName.match(/\bHala(?:\s+Główna)?\s+([A-Z0-9]+)\b/i) ??
+        hallName.match(/\bHall\s+([A-Z0-9]+)\b/i)
+    if (match) return `Hall ${match[1].toUpperCase()}`
+    const stripped = hallName.replace(/\s*\([^)]*\)\s*/g, '').trim()
+    return stripped || hallName
+}
+
 export function shortHallPillName(hallName: string): string {
     const hallMatch = hallName.match(/^(Hala(?:\s+Główna)?\s+[A-Z0-9]+|Hall\s+[A-Z0-9]+)/i)
     const parenMatch = hallName.match(/\(([^)]+)\)/)
@@ -154,7 +163,9 @@ export function formatDurationSince(timestampUtc: string | null, nowMs: number):
     if (!timestampUtc) return 'Active'
     const ts = telemetryTimestamp(timestampUtc)
     if (!Number.isFinite(ts)) return 'Active'
-    const diffMin = Math.max(0, Math.floor((nowMs - ts) / 60_000))
+    const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000))
+    if (diffSec < 60) return `${Math.max(1, diffSec)}s`
+    const diffMin = Math.floor(diffSec / 60)
     if (diffMin < 60) return `${diffMin}m`
     const diffHr = Math.floor(diffMin / 60)
     if (diffHr < 24) return `${diffHr}h ${diffMin % 60}m`

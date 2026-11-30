@@ -97,13 +97,24 @@ public sealed class NewPagesControllersTests
         var lineB = new ProductionLine { Id = Guid.NewGuid(), Name = "Line B", Status = "Running", FactoryHallId = hallB.Id };
         var shift1 = new WorkShift { Id = Guid.NewGuid(), Name = "Shift A", StartTime = new TimeSpan(6, 0, 0), EndTime = new TimeSpan(14, 0, 0) };
         var shift2 = new WorkShift { Id = Guid.NewGuid(), Name = "Shift B", StartTime = new TimeSpan(14, 0, 0), EndTime = new TimeSpan(22, 0, 0) };
-        var mA = new Machine { Id = Guid.NewGuid(), Name = "M1", Category = "CNC", FactoryHallId = hallA.Id, ProductionLineId = lineA.Id, IsActive = true };
+        var mA = new Machine { Id = Guid.NewGuid(), Name = "M1", Category = "CNC", FactoryHallId = hallA.Id, ProductionLineId = lineA.Id, CycleTimeSeconds = 8.0, IsActive = true };
 
         db.FactoryHalls.AddRange(hallA, hallB);
         db.ProductionLines.AddRange(lineA, lineB);
         db.WorkShifts.AddRange(shift1, shift2);
         db.Machines.Add(mA);
-        db.ProductionLogs.Add(new ProductionLog { Id = Guid.NewGuid(), MachineId = mA.Id, ShiftId = shift1.Id, Timestamp = DateTime.UtcNow, GoodParts = 100 });
+        db.ProductionLogs.Add(new ProductionLog
+        {
+            Id = Guid.NewGuid(),
+            MachineId = mA.Id,
+            ShiftId = shift1.Id,
+            Timestamp = DateTime.UtcNow,
+            GoodParts = 100,
+            DefectiveParts = 0,
+            ActiveOperatingSeconds = 25_920, // 90% of 8h
+            IdealCycleTimeSeconds = 8.0m,
+            AverageCycleTimeSeconds = 8.0m
+        });
         await db.SaveChangesAsync();
 
         var hallAdminCtrl = new PlanningController(db, new StubUserContext(Guid.NewGuid(), UserRole.HallAdmin, hallA.Id));
@@ -114,9 +125,28 @@ public sealed class NewPagesControllersTests
         Assert.Equal("SKU-01", prod.SkuNumber);
         Assert.IsType<ConflictObjectResult>((await hallAdminCtrl.CreateProduct(new("Dup", "SKU-01", null))).Result);
 
-        // Assign to own line succeeds, foreign line denied (404)
+        var createdSecondOk = Assert.IsType<OkObjectResult>((await hallAdminCtrl.CreateProduct(new("Battery Pack", "SKU-02", null))).Result);
+        var prod2 = Assert.IsType<PlanningProductDto>(createdSecondOk.Value);
+
+        // Initial assignment to an unassigned line succeeds; foreign line denied (404)
         Assert.IsType<OkObjectResult>(await hallAdminCtrl.AssignLineProduct(lineA.Id, new(prod.Id)));
         Assert.IsType<NotFoundObjectResult>(await hallAdminCtrl.AssignLineProduct(lineB.Id, new(prod.Id)));
+
+        // Reassigning a line that already has a dedicated product is rejected (409 Conflict)
+        Assert.IsType<ConflictObjectResult>(await hallAdminCtrl.AssignLineProduct(lineA.Id, new(prod2.Id)));
+        Assert.IsType<ConflictObjectResult>(await hallAdminCtrl.AssignLineProduct(lineA.Id, new((Guid?)null)));
+
+        // Overview returns per-line shift capacity, 7d output, and 7d OEE
+        var overviewOk = Assert.IsType<OkObjectResult>((await hallAdminCtrl.GetOverview(null)).Result);
+        var overview = Assert.IsType<PlanningOverviewDto>(overviewOk.Value);
+        var lineAssignment = Assert.Single(overview.Lines);
+        Assert.Equal(lineA.Id, lineAssignment.LineId);
+        Assert.Equal(prod.Id, lineAssignment.CurrentProductId);
+        Assert.Equal(8.0, lineAssignment.BottleneckCycleSeconds);
+        Assert.Equal(3_600, lineAssignment.TargetUnitsPerShift); // 8h * 3600 / 8s = 3600
+        Assert.Equal(8.0, lineAssignment.ReferenceShiftHours);
+        Assert.Equal(100, lineAssignment.UnitsLogged7d);
+        Assert.Equal(90.0, lineAssignment.Oee7dPercent);
 
         // SuperAdmin cannot delete shift with recorded logs (409 Conflict), can delete unused shift
         var superCtrl = new PlanningController(db, new StubUserContext(Guid.NewGuid(), UserRole.SuperAdmin, null));

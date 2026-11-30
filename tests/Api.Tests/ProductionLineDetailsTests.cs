@@ -40,11 +40,13 @@ public sealed class ProductionLineDetailsTests
         var hallA = new FactoryHall { Id = Guid.NewGuid(), Name = "Hall A" };
         var hallB = new FactoryHall { Id = Guid.NewGuid(), Name = "Hall B" };
         var product = new Product { Id = Guid.NewGuid(), Name = "Battery Module", SKUNumber = "BAT-75" };
+        var startedAt = DateTime.UtcNow.AddHours(-3);
         var line = new ProductionLine
         {
             Id = Guid.NewGuid(),
             Name = "EV Assembly",
             Status = "Running",
+            LastStatusChangedAt = startedAt,
             OrderInHall = 1,
             FactoryHallId = hallA.Id,
             CurrentProductId = product.Id
@@ -125,6 +127,8 @@ public sealed class ProductionLineDetailsTests
         Assert.Equal("7d", dto.Range);
         Assert.Equal("EV Assembly", dto.Name);
         Assert.Equal("Battery Module", dto.ProductName);
+        Assert.Equal(startedAt, dto.LastStatusChangedAtUtc);
+        Assert.Equal(DateTimeKind.Utc, dto.LastStatusChangedAtUtc?.Kind);
         Assert.Equal(450, dto.TheoreticalUnitsPerHour);
         Assert.Equal(s2.Id, dto.BottleneckMachineId);
         Assert.Equal(4_850, dto.FinishedUnitsAllTime);
@@ -133,5 +137,41 @@ public sealed class ProductionLineDetailsTests
         Assert.True(dto.Stations[1].IsBottleneck);
         Assert.Single(dto.RecentIncidents);
         Assert.Single(dto.OpenWorkOrders);
+    }
+
+    [Fact]
+    public async Task TransitionStatusPreservesTimestampAcrossMaterializationAndIdempotentWrites()
+    {
+        await using var db = CreateDb();
+        var hall = new FactoryHall { Id = Guid.NewGuid(), Name = "Hall A" };
+        var startedAt = new DateTime(2026, 11, 20, 8, 0, 0, DateTimeKind.Utc);
+        var line = new ProductionLine
+        {
+            Id = Guid.NewGuid(),
+            Name = "Cell Assembly",
+            Status = "Running",
+            LastStatusChangedAt = startedAt,
+            FactoryHallId = hall.Id
+        };
+        db.FactoryHalls.Add(hall);
+        db.ProductionLines.Add(line);
+        await db.SaveChangesAsync();
+
+        // Re-materializing via EF Core must NOT reset LastStatusChangedAt
+        db.ChangeTracker.Clear();
+        var loaded = await db.ProductionLines.SingleAsync(l => l.Id == line.Id);
+        Assert.Equal("Running", loaded.Status);
+        Assert.Equal(startedAt, loaded.LastStatusChangedAt);
+
+        // Idempotent transition keeps original timestamp
+        var later = startedAt.AddHours(4);
+        Assert.False(loaded.TransitionStatus("Running", later));
+        Assert.Equal(startedAt, loaded.LastStatusChangedAt);
+
+        // Actual transition updates Status and LastStatusChangedAt
+        Assert.True(loaded.TransitionStatus("Halted", later));
+        Assert.Equal("Halted", loaded.Status);
+        Assert.Equal(later, loaded.LastStatusChangedAt);
+        Assert.Equal(DateTimeKind.Utc, loaded.LastStatusChangedAt?.Kind);
     }
 }

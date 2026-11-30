@@ -127,6 +127,10 @@ namespace SmartFactoryCMMS.Api.Controllers
             var stationIds = stationsRaw.Select(s => s.Id).ToArray();
             var stationNames = stationsRaw.ToDictionary(s => s.Id, s => s.Name);
 
+            var lastStatusChangedUtc = line.LastStatusChangedAt.HasValue
+                ? DateTime.SpecifyKind(line.LastStatusChangedAt.Value, DateTimeKind.Utc)
+                : (DateTime?)null;
+
             if (stationIds.Length == 0)
             {
                 return Ok(new ProductionLineDetailsDto(
@@ -134,7 +138,7 @@ namespace SmartFactoryCMMS.Api.Controllers
                     line.Name,
                     line.Status,
                     line.OrderInHall,
-                    line.LastStatusChangedAt,
+                    lastStatusChangedUtc,
                     line.FactoryHallId,
                     line.FactoryHallName,
                     line.ProductName,
@@ -344,7 +348,7 @@ namespace SmartFactoryCMMS.Api.Controllers
                 line.Name,
                 line.Status,
                 line.OrderInHall,
-                line.LastStatusChangedAt,
+                lastStatusChangedUtc,
                 line.FactoryHallId,
                 line.FactoryHallName,
                 line.ProductName,

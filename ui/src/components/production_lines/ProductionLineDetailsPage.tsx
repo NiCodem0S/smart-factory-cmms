@@ -9,6 +9,7 @@ import {
     Loader2,
     Menu,
     Moon,
+    Package,
     Play,
     RefreshCw,
     Square,
@@ -28,7 +29,7 @@ import type {
 } from '../../types/production'
 import {
     formatDurationSince,
-    shortHallPillName,
+    shortHallName,
 } from '../live_dashboard/operations/operationsHelpers'
 import '../live_dashboard/operations/operations-dashboard.css'
 
@@ -152,7 +153,7 @@ export default function ProductionLineDetailsPage() {
     }
 
     useEffect(() => {
-        const t = window.setInterval(() => setNow(Date.now()), 30_000)
+        const t = window.setInterval(() => setNow(Date.now()), 5_000)
         return () => {
             window.clearInterval(t)
             if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
@@ -422,8 +423,15 @@ export default function ProductionLineDetailsPage() {
                             }}
                         >
                             <div className="flex flex-wrap items-center justify-between gap-6">
-                                <div className="space-y-3 min-w-0">
+                                <div className="space-y-3 min-w-0 flex-1">
                                     <div className="flex items-center flex-wrap gap-2 text-[11px]">
+                                        <span
+                                            className="inline-flex items-center gap-1.5 text-[10.5px] font-extrabold uppercase tracking-widest"
+                                            style={{ color: 'var(--sf-muted)' }}
+                                        >
+                                            <Package className="w-3.5 h-3.5" style={{ color: 'var(--sf-accent)' }} />
+                                            <span>Manufactured Product</span>
+                                        </span>
                                         <span
                                             className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border sf-ops-num font-bold"
                                             style={{
@@ -445,13 +453,19 @@ export default function ProductionLineDetailsPage() {
                                             title={data.factoryHallName}
                                         >
                                             <Building2 className="w-3 h-3 text-blue-500" />
-                                            {shortHallPillName(data.factoryHallName)}
+                                            {shortHallName(data.factoryHallName)}
                                         </span>
                                     </div>
 
                                     <h2 className="text-2xl sm:text-3xl font-black tracking-tight leading-tight">
-                                        {data.productName ?? 'Unassigned Product'}
+                                        {data.productName ?? 'No Dedicated Product'}
                                     </h2>
+
+                                    {data.productDescription && (
+                                        <p className="text-xs max-w-2xl leading-relaxed" style={{ color: 'var(--sf-text-2)' }}>
+                                            {data.productDescription}
+                                        </p>
+                                    )}
 
                                     {/* Direct filtered links replacing Recent Incidents & Open Work Orders cards */}
                                     <div className="flex items-center flex-wrap gap-2.5 pt-1">

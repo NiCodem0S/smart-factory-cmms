@@ -31,10 +31,6 @@ export async function deleteProduct(id: string): Promise<void> {
     await apiClient.delete(`/planning/products/${id}`)
 }
 
-export async function assignLineProduct(lineId: string, productId: string | null): Promise<void> {
-    await apiClient.put(`/planning/lines/${lineId}/product`, { productId })
-}
-
 export async function createShift(payload: UpsertShiftPayload): Promise<PlanningShift> {
     const { data } = await apiClient.post<PlanningShift>('/planning/shifts', payload)
     return data

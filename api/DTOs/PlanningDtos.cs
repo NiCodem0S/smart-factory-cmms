@@ -18,7 +18,12 @@ public sealed record PlanningLineAssignmentDto(
     int StationCount,
     Guid? CurrentProductId,
     string? CurrentProductName,
-    string? CurrentProductSku);
+    string? CurrentProductSku,
+    double BottleneckCycleSeconds = 0,
+    int TargetUnitsPerShift = 0,
+    double ReferenceShiftHours = 8.0,
+    long UnitsLogged7d = 0,
+    double? Oee7dPercent = null);
 
 public sealed record PlanningShiftDto(
     Guid Id,

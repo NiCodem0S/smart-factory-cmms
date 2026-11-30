@@ -227,8 +227,8 @@ public sealed partial class SimulationOrchestrator
         }
 
         _forcedHalts.Remove(lineId);
-        line.Status = machines.Any(m => _workers[m.Id].State.MachineStatus == MachineStatus.Warning)
-            ? ProductionLinePolicy.Warning : ProductionLinePolicy.Running;
+        line.TransitionStatus(machines.Any(m => _workers[m.Id].State.MachineStatus == MachineStatus.Warning)
+            ? ProductionLinePolicy.Warning : ProductionLinePolicy.Running);
         await db.SaveChangesAsync(ct);
         _lineStatuses[lineId] = line.Status;
         return line.Status == ProductionLinePolicy.Running;

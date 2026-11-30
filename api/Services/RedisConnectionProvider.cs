@@ -37,6 +37,11 @@ public sealed class RedisConnectionProvider : IAsyncDisposable
             }
 
             var options = ConfigurationOptions.Parse(connectionString);
+            var configuredPassword = _configuration["Redis:Password"];
+            if (!string.IsNullOrWhiteSpace(configuredPassword) && string.IsNullOrWhiteSpace(options.Password))
+            {
+                options.Password = configuredPassword;
+            }
             options.AbortOnConnectFail = false;
             options.BacklogPolicy = BacklogPolicy.FailFast;
             _connection = await ConnectionMultiplexer.ConnectAsync(options);

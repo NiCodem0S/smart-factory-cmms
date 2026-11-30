@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
@@ -26,6 +27,7 @@ public sealed class AnalyticsController(
     private const double PlannedShiftSeconds = 28_800.0; // 8-hour shift baseline for Availability
     private const double OverhaulCycleHours = 8_000.0;   // Standard industrial overhaul interval for lifecycle wear estimate
     private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan ManualRefreshCooldown = TimeSpan.FromSeconds(10);
 
     private int SampleIntervalSeconds =>
         Math.Clamp(simulationOptions?.Value.HistorySampleIntervalSeconds ?? 5, 1, 300);
@@ -35,6 +37,7 @@ public sealed class AnalyticsController(
         (user.IsSuperAdmin || (user.Role is UserRole.HallAdmin or UserRole.Technician && user.FactoryHallId is not null));
 
     [HttpGet]
+    [EnableRateLimiting("heavy-reports")]
     public async Task<ActionResult<AnalyticsOverviewDto>> GetOverview(
         [FromQuery] string? range = "30d",
         [FromQuery] Guid? factoryHallId = null,
@@ -49,24 +52,16 @@ public sealed class AnalyticsController(
 
         var (normalizedRange, days) = ParseBoundedRange(range);
         var effectiveHallId = user.IsSuperAdmin ? factoryHallId : user.FactoryHallId;
-        var cacheKey = $"analytics:v3:{normalizedRange}:{(effectiveHallId?.ToString("N") ?? "all")}";
 
-        if (!refresh && cache is not null && cache.TryGetValue(cacheKey, out AnalyticsOverviewDto? cached) && cached is not null)
-        {
-            return Ok(cached);
-        }
-
-        var overview = await BuildOverviewAsync(normalizedRange, days, effectiveHallId, ct);
-
-        cache?.Set(cacheKey, overview, new MemoryCacheEntryOptions
-        {
-            AbsoluteExpirationRelativeToNow = CacheTtl
-        });
+        // Only admins may bypass cache, and manual refreshes are throttled per scope to prevent DB DoS
+        var allowRefresh = refresh && (user.IsSuperAdmin || user.IsHallAdmin);
+        var overview = await GetOrBuildCachedOverviewAsync(normalizedRange, days, effectiveHallId, allowRefresh, ct);
 
         return Ok(overview);
     }
 
     [HttpGet("export")]
+    [EnableRateLimiting("heavy-reports")]
     public async Task<IActionResult> ExportCsv(
         [FromQuery] string? range = "30d",
         [FromQuery] Guid? factoryHallId = null,
@@ -80,7 +75,7 @@ public sealed class AnalyticsController(
 
         var (normalizedRange, days) = ParseBoundedRange(range);
         var effectiveHallId = user.IsSuperAdmin ? factoryHallId : user.FactoryHallId;
-        var data = await BuildOverviewAsync(normalizedRange, days, effectiveHallId, ct);
+        var data = await GetOrBuildCachedOverviewAsync(normalizedRange, days, effectiveHallId, allowRefresh: false, ct);
 
         var sb = new StringBuilder(4096);
         sb.AppendLine("SmartFactory CMMS - Analytics & Production Report");
@@ -143,6 +138,40 @@ public sealed class AnalyticsController(
         var fileName = $"smartfactory-analytics-{normalizedRange}-{data.ToUtc:yyyyMMdd}.csv";
         var bytes = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(sb.ToString())).ToArray();
         return File(bytes, "text/csv; charset=utf-8", fileName);
+    }
+
+    private async Task<AnalyticsOverviewDto> GetOrBuildCachedOverviewAsync(
+        string normalizedRange,
+        int days,
+        Guid? effectiveHallId,
+        bool allowRefresh,
+        CancellationToken ct)
+    {
+        var scopeKey = $"{normalizedRange}:{(effectiveHallId?.ToString("N") ?? "all")}";
+        var cacheKey = $"analytics:v3:{scopeKey}";
+        var refreshCooldownKey = $"analytics:v3:refresh-cd:{scopeKey}";
+
+        var bypassCache = allowRefresh && (cache is null || !cache.TryGetValue(refreshCooldownKey, out _));
+        if (!bypassCache && cache is not null && cache.TryGetValue(cacheKey, out AnalyticsOverviewDto? cached) && cached is not null)
+        {
+            return cached;
+        }
+
+        var overview = await BuildOverviewAsync(normalizedRange, days, effectiveHallId, ct);
+
+        if (cache is not null)
+        {
+            cache.Set(cacheKey, overview, new MemoryCacheEntryOptions
+            {
+                AbsoluteExpirationRelativeToNow = CacheTtl
+            });
+            if (bypassCache)
+            {
+                cache.Set(refreshCooldownKey, true, ManualRefreshCooldown);
+            }
+        }
+
+        return overview;
     }
 
     private async Task<AnalyticsOverviewDto> BuildOverviewAsync(

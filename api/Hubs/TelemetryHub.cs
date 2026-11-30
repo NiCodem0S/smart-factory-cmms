@@ -1,17 +1,43 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using SmartFactoryCMMS.Api.Data;
+using SmartFactoryCMMS.Api.Security;
 using SmartFactoryCMMS.Api.Simulation;
 
 namespace SmartFactoryCMMS.Api.Hubs;
 
 [Authorize]
-public class TelemetryHub(ApplicationDbContext db) : Hub
+public class TelemetryHub(ApplicationDbContext db, HubConnectionTracker? connectionTracker = null) : Hub
 {
     public static string HallGroup(Guid hallId) => $"hall:{hallId:D}";
     // A moved machine never publishes new readings to subscribers of its former hall.
     public static string MachineGroup(Guid hallId, Guid machineId) => $"hall:{hallId:D}:machine:{machineId:D}";
+
+    public override Task OnConnectedAsync()
+    {
+        var userIdRaw = Context.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (!Guid.TryParse(userIdRaw, out var userId))
+        {
+            Context.Abort();
+            return Task.CompletedTask;
+        }
+
+        if (connectionTracker is not null && !connectionTracker.TryRegister(userId, Context))
+        {
+            Context.Abort();
+            return Task.CompletedTask;
+        }
+
+        return base.OnConnectedAsync();
+    }
+
+    public override Task OnDisconnectedAsync(Exception? exception)
+    {
+        connectionTracker?.Unregister(Context.ConnectionId);
+        return base.OnDisconnectedAsync(exception);
+    }
 
     public async Task JoinHall(Guid hallId)
     {

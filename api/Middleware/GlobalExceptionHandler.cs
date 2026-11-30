@@ -32,11 +32,31 @@ namespace SmartFactoryCMMS.Api.Middleware
                 return true;
             }
 
-            if (exception is SimulationRequestException or ValidationException or DbUpdateConcurrencyException)
+            if (exception is SimulationRequestException request)
             {
-                var status = exception is SimulationRequestException request ? request.StatusCode : exception is DbUpdateConcurrencyException ? 409 : 400;
-                httpContext.Response.StatusCode = status;
-                await httpContext.Response.WriteAsJsonAsync(new { message = exception.Message, traceId }, cancellationToken);
+                httpContext.Response.StatusCode = request.StatusCode;
+                await httpContext.Response.WriteAsJsonAsync(new { message = request.Message, traceId }, cancellationToken);
+                return true;
+            }
+
+            if (exception is ValidationException validation)
+            {
+                httpContext.Response.StatusCode = StatusCodes.Status400BadRequest;
+                var safeMessage = validation.ValidationResult?.ErrorMessage ?? "One or more validation errors occurred.";
+                await httpContext.Response.WriteAsJsonAsync(new { message = safeMessage, traceId }, cancellationToken);
+                return true;
+            }
+
+            if (exception is DbUpdateConcurrencyException)
+            {
+                _logger.LogWarning(exception, "Concurrency conflict on {Method} {Path}. TraceId: {TraceId}",
+                    httpContext.Request.Method, httpContext.Request.Path, traceId);
+                httpContext.Response.StatusCode = StatusCodes.Status409Conflict;
+                await httpContext.Response.WriteAsJsonAsync(new
+                {
+                    message = "The resource was modified by another request. Reload and try again.",
+                    traceId
+                }, cancellationToken);
                 return true;
             }
 

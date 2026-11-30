@@ -258,19 +258,35 @@ public sealed class DashboardController(ApplicationDbContext db, IUserContext us
             : machine.SerialNumber.Replace("-", string.Empty, StringComparison.Ordinal).ToUpperInvariant();
         if (code.Length > 10) code = code[..10];
 
-        var workOrderType = !string.IsNullOrWhiteSpace(dto.Type)
-            ? dto.Type.Trim()
-            : machine.Status == MachineStatus.Error
+        string workOrderType;
+        if (!string.IsNullOrWhiteSpace(dto.Type))
+        {
+            var candidateType = dto.Type.Trim();
+            if (candidateType is not ("Routine" or "Predictive" or "Critical"))
+            {
+                return BadRequest(new { message = "Type must be Routine, Predictive, or Critical." });
+            }
+            workOrderType = candidateType;
+        }
+        else
+        {
+            workOrderType = machine.Status == MachineStatus.Error
                 ? "Critical"
                 : machine.Status == MachineStatus.Warning
                     ? "Predictive"
                     : "Routine";
+        }
 
-        var title = !string.IsNullOrWhiteSpace(dto.Title)
+        var rawTitle = !string.IsNullOrWhiteSpace(dto.Title)
             ? dto.Title.Trim()
             : machine.Status == MachineStatus.Error
                 ? $"Emergency Repair: {machine.Name}"
                 : $"Diagnostics Dispatch: {machine.Name}";
+        if (rawTitle.Length > 200)
+        {
+            return BadRequest(new { message = "Title cannot exceed 200 characters." });
+        }
+        var title = rawTitle;
 
         var nowUtc = DateTime.UtcNow;
         var workOrder = new WorkOrder

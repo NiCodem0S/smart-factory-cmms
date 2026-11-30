@@ -1,13 +1,30 @@
 services:
   redis:
     image: redis:7.4-alpine
-    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    restart: unless-stopped
+    # On VPS production, set REDIS_PASSWORD in .env so --requirepass is enforced automatically.
+    command:
+      - sh
+      - -c
+      - |
+        ARGS="--appendonly yes --appendfsync everysec --maxmemory 256mb --maxmemory-policy noeviction --rename-command CONFIG '' --rename-command FLUSHALL '' --rename-command FLUSHDB '' --rename-command DEBUG ''"
+        if [ -n "$$REDIS_PASSWORD" ]; then
+          exec redis-server $$ARGS --requirepass "$$REDIS_PASSWORD"
+        else
+          exec redis-server $$ARGS
+        fi
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
     ports:
       - "127.0.0.1:6379:6379"
     volumes:
       - simulation-redis-data:/data
+    mem_limit: 384m
+    cpus: 0.5
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      test: ["CMD-SHELL", "if [ -n \"$$REDIS_PASSWORD\" ]; then REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping; else redis-cli ping; fi | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 10

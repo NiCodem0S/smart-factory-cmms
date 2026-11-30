@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { HubConnectionBuilder, LogLevel } from '@microsoft/signalr'
-import { getLiveAccessToken } from '../services/apiClient'
+import { getWebSocketTicket } from '../services/apiClient'
 import type { MachineSimState } from '../types/simulation'
 
 export function useTelemetrySubscription(
@@ -25,8 +25,21 @@ export function useTelemetrySubscription(
         let retry: ReturnType<typeof setTimeout> | undefined
         const configured = String(import.meta.env.VITE_API_BASE_URL)
         const root = configured.replace(/\/api\/?$/i, '').replace(/\/$/, '')
+        let cachedTicket: { value: string; expiresAt: number } | null = null
+        const getConnectionTicket = async () => {
+            // Reuse the freshly issued opaque ticket across the paired negotiate + WebSocket upgrade calls (within 5s)
+            if (cachedTicket && Date.now() < cachedTicket.expiresAt) {
+                const value = cachedTicket.value
+                cachedTicket = null
+                return value
+            }
+            const ticket = await getWebSocketTicket()
+            cachedTicket = { value: ticket, expiresAt: Date.now() + 5000 }
+            return ticket
+        }
+
         const connection = new HubConnectionBuilder()
-            .withUrl(root + '/hubs/telemetry', { accessTokenFactory: getLiveAccessToken, withCredentials: true })
+            .withUrl(root + '/hubs/telemetry', { accessTokenFactory: getConnectionTicket, withCredentials: true })
             .withAutomaticReconnect({
                 nextRetryDelayInMilliseconds: context =>
                     Math.min(30000, 1000 * 2 ** Math.min(context.previousRetryCount, 5)),

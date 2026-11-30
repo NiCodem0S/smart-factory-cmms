@@ -40,6 +40,8 @@ import {
     renameSettingsHall,
     revokeAllOtherSessions,
     revokeUserSession,
+    triggerDemoAutoHeal,
+    triggerDemoSoftReset,
     triggerTelemetryRetentionPurge,
     updateOwnProfile,
     updatePlantSettings,
@@ -228,6 +230,11 @@ export default function SettingsPage() {
     const [confirmPurge, setConfirmPurge] = useState(false)
     const [purgingTelemetry, setPurgingTelemetry] = useState(false)
 
+    // Demo governance actions (secret Owner only)
+    const [runningAutoHeal, setRunningAutoHeal] = useState(false)
+    const [runningSoftReset, setRunningSoftReset] = useState(false)
+    const [confirmSoftReset, setConfirmSoftReset] = useState(false)
+
     // Factory Halls CRUD
     const [newHallName, setNewHallName] = useState('')
     const [creatingHall, setCreatingHall] = useState(false)
@@ -364,6 +371,14 @@ export default function SettingsPage() {
         }))
     }, [data?.halls, contextHalls])
 
+    const demoMode = data?.demoMode ?? null
+    const isDemoMode = Boolean(demoMode?.isEnabled ?? user?.demoModeEnabled)
+    const isDemoOwner = Boolean(demoMode?.isDemoOwner ?? user?.isDemoOwner)
+    const isDemoLocked = isDemoMode && !isDemoOwner
+    const canEditPlant = isSuperAdmin && !isDemoLocked
+    const canEditHalls = isSuperAdmin && !isDemoLocked
+    const canEditRetention = isSuperAdmin && !isDemoLocked
+
     const otherSessionsCount = useMemo(
         () => sessions.filter(s => !s.isCurrentSession).length,
         [sessions],
@@ -374,7 +389,7 @@ export default function SettingsPage() {
 
     const handleSaveProfile = async (e: React.FormEvent) => {
         e.preventDefault()
-        if (!profileDirty) return
+        if (!profileDirty || isDemoLocked) return
         setSavingProfile(true)
         try {
             const res = await updateOwnProfile({
@@ -393,6 +408,7 @@ export default function SettingsPage() {
 
     const handleChangePassword = async (e: React.FormEvent) => {
         e.preventDefault()
+        if (isDemoLocked) return
         if (newPassword !== confirmPassword) {
             showToast('New password and confirmation do not match.', 'error')
             return
@@ -455,7 +471,7 @@ export default function SettingsPage() {
 
     const handleSavePlant = async (e: React.FormEvent) => {
         e.preventDefault()
-        if (!plantDraft || !isSuperAdmin || !data) return
+        if (!plantDraft || !canEditPlant || !data) return
         setSavingPlant(true)
         try {
             const saved = await updatePlantSettings({
@@ -476,7 +492,7 @@ export default function SettingsPage() {
 
     const handleSaveRetention = async (e: React.FormEvent) => {
         e.preventDefault()
-        if (!isSuperAdmin || !data) return
+        if (!canEditRetention || !data) return
         const days = Math.round(Number(retentionDaysDraft))
         if (!Number.isFinite(days) || days < 1 || days > 3650) {
             showToast('Retention window must be between 1 and 3650 days.', 'error')
@@ -506,7 +522,7 @@ export default function SettingsPage() {
     }
 
     const handlePurgeTelemetry = async () => {
-        if (!isSuperAdmin) return
+        if (!canEditRetention) return
         setPurgingTelemetry(true)
         try {
             const res = await triggerTelemetryRetentionPurge()
@@ -524,10 +540,45 @@ export default function SettingsPage() {
         }
     }
 
+    const handleRunDemoAutoHeal = async () => {
+        if (!isDemoOwner) return
+        setRunningAutoHeal(true)
+        try {
+            const res = await triggerDemoAutoHeal()
+            showToast(
+                res.healedLinesCount > 0 || res.healedMachinesCount > 0
+                    ? `Auto-Heal restored ${res.healedLinesCount} line(s) and ${res.healedMachinesCount} machine(s)`
+                    : 'All baseline lines and utility assets are already healthy',
+            )
+            await loadSettings(undefined, true)
+        } catch (err) {
+            showToast(simulationError(err), 'error')
+        } finally {
+            setRunningAutoHeal(false)
+        }
+    }
+
+    const handleRunDemoSoftReset = async () => {
+        if (!isDemoOwner) return
+        setRunningSoftReset(true)
+        try {
+            const res = await triggerDemoSoftReset()
+            setConfirmSoftReset(false)
+            showToast(
+                `Soft Reset complete: cleaned ${res.removedExtraWorkOrders} extra WOs, ${res.removedExtraLines} lines, ${res.removedExtraMachines} machines, reset ${res.resetProfilesCount} profiles`,
+            )
+            await Promise.all([loadSettings(undefined, true), refreshHalls()])
+        } catch (err) {
+            showToast(simulationError(err), 'error')
+        } finally {
+            setRunningSoftReset(false)
+        }
+    }
+
     const handleCreateHall = async (e: React.FormEvent) => {
         e.preventDefault()
         const name = newHallName.trim()
-        if (name.length < 2 || !isSuperAdmin) return
+        if (name.length < 2 || !canEditHalls) return
         setCreatingHall(true)
         try {
             const created = await createSettingsHall(name)
@@ -543,7 +594,7 @@ export default function SettingsPage() {
 
     const handleRenameHall = async (hallId: string) => {
         const name = editingHallName.trim()
-        if (name.length < 2 || !isSuperAdmin) return
+        if (name.length < 2 || !canEditHalls) return
         setBusyHallId(hallId)
         try {
             const updated = await renameSettingsHall(hallId, name)
@@ -558,7 +609,7 @@ export default function SettingsPage() {
     }
 
     const handleDeleteHall = async (hallId: string, hallName: string) => {
-        if (!isSuperAdmin) return
+        if (!canEditHalls) return
         setBusyHallId(hallId)
         try {
             await deleteSettingsHall(hallId)
@@ -694,6 +745,41 @@ export default function SettingsPage() {
                         >
                             <Building2 className="w-3 h-3 shrink-0" style={{ color: 'var(--sf-muted)' }} />
                             <span className="truncate">{data.plantSettings.siteName}</span>
+                        </span>
+                    )}
+                    {isDemoMode && (
+                        <span
+                            className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold shrink-0"
+                            style={
+                                isDemoOwner
+                                    ? {
+                                          background: 'var(--sf-running-bg)',
+                                          borderColor: 'color-mix(in srgb, var(--sf-running) 35%, transparent)',
+                                          color: 'var(--sf-running)',
+                                      }
+                                    : {
+                                          background: 'var(--sf-surface-2)',
+                                          borderColor: 'var(--sf-border)',
+                                          color: 'var(--sf-muted)',
+                                      }
+                            }
+                            title={
+                                isDemoOwner
+                                    ? 'Signed in with private Plant Owner clearance'
+                                    : 'Protected configuration is read-only in public demo mode; factory auto-heals and resets periodically'
+                            }
+                        >
+                            {isDemoOwner ? (
+                                <>
+                                    <ShieldCheck className="w-3 h-3 shrink-0" />
+                                    <span>Owner Clearance</span>
+                                </>
+                            ) : (
+                                <>
+                                    <Lock className="w-3 h-3 shrink-0" />
+                                    <span>Public Demo · Resets every {demoMode?.softResetIntervalHours ?? 4}h</span>
+                                </>
+                            )}
                         </span>
                     )}
                 </div>
@@ -878,7 +964,21 @@ export default function SettingsPage() {
                                             Operator Account
                                         </h2>
                                         {activeProfile && (
-                                            <div className="flex items-center gap-2">
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                {isDemoLocked && (
+                                                    <span
+                                                        className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full border"
+                                                        style={{
+                                                            background: 'var(--sf-surface-2)',
+                                                            borderColor: 'var(--sf-border)',
+                                                            color: 'var(--sf-muted)',
+                                                        }}
+                                                        title="Profile details are read-only in public demo mode"
+                                                    >
+                                                        <Lock className="w-3 h-3" />
+                                                        Locked in Demo
+                                                    </span>
+                                                )}
                                                 <span
                                                     className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-lg"
                                                     style={{
@@ -927,9 +1027,10 @@ export default function SettingsPage() {
                                                 required
                                                 minLength={2}
                                                 maxLength={120}
+                                                disabled={isDemoLocked}
                                                 value={profileName}
                                                 onChange={e => setProfileName(e.target.value)}
-                                                className="w-full px-3.5 py-2.5 rounded-xl border text-xs font-semibold outline-none focus:border-blue-500"
+                                                className="w-full px-3.5 py-2.5 rounded-xl border text-xs font-semibold outline-none focus:border-blue-500 disabled:opacity-65 disabled:cursor-not-allowed"
                                                 style={inputStyle}
                                             />
                                         </div>
@@ -946,9 +1047,10 @@ export default function SettingsPage() {
                                                 id="settings-email"
                                                 type="email"
                                                 required
+                                                disabled={isDemoLocked}
                                                 value={profileEmail}
                                                 onChange={e => setProfileEmail(e.target.value)}
-                                                className="w-full px-3.5 py-2.5 rounded-xl border text-xs font-semibold outline-none focus:border-blue-500"
+                                                className="w-full px-3.5 py-2.5 rounded-xl border text-xs font-semibold outline-none focus:border-blue-500 disabled:opacity-65 disabled:cursor-not-allowed"
                                                 style={inputStyle}
                                             />
                                         </div>
@@ -958,7 +1060,7 @@ export default function SettingsPage() {
                                         className="px-6 py-3.5 border-t flex items-center justify-end gap-2"
                                         style={{ borderColor: 'var(--sf-border)', background: 'var(--sf-surface-2)' }}
                                     >
-                                        {profileDirty && activeProfile && (
+                                        {!isDemoLocked && profileDirty && activeProfile && (
                                             <button
                                                 type="button"
                                                 onClick={() => {
@@ -978,11 +1080,12 @@ export default function SettingsPage() {
                                         )}
                                         <button
                                             type="submit"
-                                            disabled={!profileDirty || savingProfile}
+                                            disabled={isDemoLocked || !profileDirty || savingProfile}
+                                            title={isDemoLocked ? 'Profile details are locked in public demo mode' : undefined}
                                             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
                                         >
-                                            <Save className="w-3.5 h-3.5" />
-                                            <span>{savingProfile ? 'Saving…' : 'Save Profile'}</span>
+                                            {isDemoLocked ? <Lock className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
+                                            <span>{isDemoLocked ? 'Locked in Demo' : savingProfile ? 'Saving…' : 'Save Profile'}</span>
                                         </button>
                                     </div>
                                 </form>
@@ -1168,13 +1271,29 @@ export default function SettingsPage() {
                                     style={panelStyle}
                                 >
                                     <div
-                                        className="px-6 py-4 border-b flex items-center gap-2"
+                                        className="px-6 py-4 border-b flex flex-wrap items-center justify-between gap-2"
                                         style={{ borderColor: 'var(--sf-border)' }}
                                     >
-                                        <KeyRound className="w-4 h-4 text-amber-500" />
-                                        <h2 className="text-xs font-extrabold uppercase tracking-widest" style={{ color: 'var(--sf-muted)' }}>
-                                            Change Password
-                                        </h2>
+                                        <div className="flex items-center gap-2">
+                                            <KeyRound className="w-4 h-4 text-amber-500" />
+                                            <h2 className="text-xs font-extrabold uppercase tracking-widest" style={{ color: 'var(--sf-muted)' }}>
+                                                Change Password
+                                            </h2>
+                                        </div>
+                                        {isDemoLocked && (
+                                            <span
+                                                className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full border"
+                                                style={{
+                                                    background: 'var(--sf-surface-2)',
+                                                    borderColor: 'var(--sf-border)',
+                                                    color: 'var(--sf-muted)',
+                                                }}
+                                                title="Account credentials are locked in public demo mode"
+                                            >
+                                                <Lock className="w-3 h-3" />
+                                                Locked in Demo
+                                            </span>
+                                        )}
                                     </div>
 
                                     <div className="p-6 space-y-4">
@@ -1192,16 +1311,18 @@ export default function SettingsPage() {
                                                         id="settings-current-pw"
                                                         type={showCurrentPw ? 'text' : 'password'}
                                                         required
+                                                        disabled={isDemoLocked}
                                                         autoComplete="current-password"
                                                         value={currentPassword}
                                                         onChange={e => setCurrentPassword(e.target.value)}
-                                                        className="w-full pl-3.5 pr-9 py-2.5 rounded-xl border text-xs outline-none focus:border-blue-500"
+                                                        className="w-full pl-3.5 pr-9 py-2.5 rounded-xl border text-xs outline-none focus:border-blue-500 disabled:opacity-55 disabled:cursor-not-allowed"
                                                         style={inputStyle}
                                                     />
                                                     <button
                                                         type="button"
+                                                        disabled={isDemoLocked}
                                                         onClick={() => setShowCurrentPw(v => !v)}
-                                                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 cursor-pointer"
+                                                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                                                         style={{ color: 'var(--sf-muted)' }}
                                                         aria-label={showCurrentPw ? 'Hide password' : 'Show password'}
                                                     >
@@ -1223,18 +1344,20 @@ export default function SettingsPage() {
                                                         id="settings-new-pw"
                                                         type={showNewPw ? 'text' : 'password'}
                                                         required
+                                                        disabled={isDemoLocked}
                                                         minLength={8}
                                                         maxLength={128}
                                                         autoComplete="new-password"
                                                         value={newPassword}
                                                         onChange={e => setNewPassword(e.target.value)}
-                                                        className="w-full pl-3.5 pr-9 py-2.5 rounded-xl border text-xs outline-none focus:border-blue-500"
+                                                        className="w-full pl-3.5 pr-9 py-2.5 rounded-xl border text-xs outline-none focus:border-blue-500 disabled:opacity-55 disabled:cursor-not-allowed"
                                                         style={inputStyle}
                                                     />
                                                     <button
                                                         type="button"
+                                                        disabled={isDemoLocked}
                                                         onClick={() => setShowNewPw(v => !v)}
-                                                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 cursor-pointer"
+                                                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                                                         style={{ color: 'var(--sf-muted)' }}
                                                         aria-label={showNewPw ? 'Hide password' : 'Show password'}
                                                     >
@@ -1256,12 +1379,13 @@ export default function SettingsPage() {
                                                         id="settings-confirm-pw"
                                                         type={showConfirmPw ? 'text' : 'password'}
                                                         required
+                                                        disabled={isDemoLocked}
                                                         minLength={8}
                                                         maxLength={128}
                                                         autoComplete="new-password"
                                                         value={confirmPassword}
                                                         onChange={e => setConfirmPassword(e.target.value)}
-                                                        className="w-full pl-3.5 pr-9 py-2.5 rounded-xl border text-xs outline-none focus:border-blue-500"
+                                                        className="w-full pl-3.5 pr-9 py-2.5 rounded-xl border text-xs outline-none focus:border-blue-500 disabled:opacity-55 disabled:cursor-not-allowed"
                                                         style={{
                                                             ...inputStyle,
                                                             borderColor: passwordMismatch ? 'var(--sf-error)' : 'var(--sf-border)',
@@ -1269,8 +1393,9 @@ export default function SettingsPage() {
                                                     />
                                                     <button
                                                         type="button"
+                                                        disabled={isDemoLocked}
                                                         onClick={() => setShowConfirmPw(v => !v)}
-                                                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 cursor-pointer"
+                                                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                                                         style={{ color: 'var(--sf-muted)' }}
                                                         aria-label={showConfirmPw ? 'Hide password' : 'Show password'}
                                                     >
@@ -1281,7 +1406,7 @@ export default function SettingsPage() {
                                         </div>
 
                                         {/* Password Strength & Match Feedback */}
-                                        {(newPassword.length > 0 || passwordMismatch) && (
+                                        {!isDemoLocked && (newPassword.length > 0 || passwordMismatch) && (
                                             <div className="flex flex-wrap items-center justify-between gap-3">
                                                 {newPassword.length > 0 && (
                                                     <div className="flex items-center gap-2.5">
@@ -1323,16 +1448,18 @@ export default function SettingsPage() {
                                         <button
                                             type="submit"
                                             disabled={
+                                                isDemoLocked ||
                                                 savingPassword ||
                                                 !currentPassword ||
                                                 newPassword.length < 8 ||
                                                 passwordMismatch ||
                                                 !confirmPassword
                                             }
+                                            title={isDemoLocked ? 'Password changes are locked in public demo mode' : undefined}
                                             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
                                         >
-                                            <ShieldCheck className="w-3.5 h-3.5" />
-                                            <span>{savingPassword ? 'Updating…' : 'Update Password'}</span>
+                                            {isDemoLocked ? <Lock className="w-3.5 h-3.5" /> : <ShieldCheck className="w-3.5 h-3.5" />}
+                                            <span>{isDemoLocked ? 'Locked in Demo' : savingPassword ? 'Updating…' : 'Update Password'}</span>
                                         </button>
                                     </div>
                                 </form>
@@ -1347,7 +1474,20 @@ export default function SettingsPage() {
                                             Active Login Sessions ({sessions.length})
                                         </h2>
 
-                                        {otherSessionsCount > 0 && (
+                                        {isDemoLocked ? (
+                                            <span
+                                                className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full border"
+                                                style={{
+                                                    background: 'var(--sf-surface-2)',
+                                                    borderColor: 'var(--sf-border)',
+                                                    color: 'var(--sf-muted)',
+                                                }}
+                                                title="Revoking other visitors' sessions on shared demo accounts is disabled"
+                                            >
+                                                <Lock className="w-3 h-3" />
+                                                Shared Demo Account
+                                            </span>
+                                        ) : otherSessionsCount > 0 && (
                                             <div className="flex items-center gap-2">
                                                 {confirmRevokeOthers ? (
                                                     <>
@@ -1449,16 +1589,6 @@ export default function SettingsPage() {
                                                         </div>
 
                                                         <div className="flex flex-wrap items-center gap-4 sm:gap-6 ml-auto">
-                                                            {s.ipAddress && (
-                                                                <div className="text-right">
-                                                                    <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--sf-muted)' }}>
-                                                                        IP
-                                                                    </div>
-                                                                    <div className="sf-ops-num text-xs font-semibold">
-                                                                        {s.ipAddress}
-                                                                    </div>
-                                                                </div>
-                                                            )}
                                                             <div className="text-right">
                                                                 <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--sf-muted)' }}>
                                                                     Signed In
@@ -1476,7 +1606,7 @@ export default function SettingsPage() {
                                                                 </div>
                                                             </div>
 
-                                                            {!s.isCurrentSession && (
+                                                            {!s.isCurrentSession && !isDemoLocked && (
                                                                 <button
                                                                     type="button"
                                                                     disabled={revokingSessionId === s.id}
@@ -1517,7 +1647,7 @@ export default function SettingsPage() {
                                             <h2 className="text-xs font-extrabold uppercase tracking-widest" style={{ color: 'var(--sf-muted)' }}>
                                                 Site Parameters
                                             </h2>
-                                            {!isSuperAdmin && (
+                                            {!canEditPlant && (
                                                 <span
                                                     className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full border"
                                                     style={{
@@ -1525,9 +1655,14 @@ export default function SettingsPage() {
                                                         borderColor: 'var(--sf-border)',
                                                         color: 'var(--sf-muted)',
                                                     }}
+                                                    title={
+                                                        isSuperAdmin && isDemoLocked
+                                                            ? 'Site configuration and webhook settings are locked in public demo mode'
+                                                            : undefined
+                                                    }
                                                 >
                                                     <Lock className="w-3 h-3" />
-                                                    Managed by Super Admin
+                                                    {isSuperAdmin && isDemoLocked ? 'Locked in Demo' : 'Managed by Super Admin'}
                                                 </span>
                                             )}
                                         </div>
@@ -1548,12 +1683,12 @@ export default function SettingsPage() {
                                                         required
                                                         minLength={2}
                                                         maxLength={100}
-                                                        disabled={!isSuperAdmin}
+                                                        disabled={!canEditPlant}
                                                         value={plantDraft.siteName}
                                                         onChange={e =>
                                                             setPlantDraft({ ...plantDraft, siteName: e.target.value })
                                                         }
-                                                        className="w-full px-3.5 py-2.5 rounded-xl border text-xs font-semibold outline-none focus:border-blue-500 disabled:opacity-65"
+                                                        className="w-full px-3.5 py-2.5 rounded-xl border text-xs font-semibold outline-none focus:border-blue-500 disabled:opacity-65 disabled:cursor-not-allowed"
                                                         style={inputStyle}
                                                     />
                                                 </div>
@@ -1573,7 +1708,7 @@ export default function SettingsPage() {
                                                         min="0.1"
                                                         max="500"
                                                         required
-                                                        disabled={!isSuperAdmin}
+                                                        disabled={!canEditPlant}
                                                         value={plantDraft.peakPowerLimitMw}
                                                         onChange={e =>
                                                             setPlantDraft({
@@ -1581,7 +1716,7 @@ export default function SettingsPage() {
                                                                 peakPowerLimitMw: Number(e.target.value),
                                                             })
                                                         }
-                                                        className="w-full px-3.5 py-2.5 rounded-xl border sf-ops-num text-xs font-bold outline-none focus:border-blue-500 disabled:opacity-65"
+                                                        className="w-full px-3.5 py-2.5 rounded-xl border sf-ops-num text-xs font-bold outline-none focus:border-blue-500 disabled:opacity-65 disabled:cursor-not-allowed"
                                                         style={inputStyle}
                                                     />
                                                 </div>
@@ -1596,12 +1731,12 @@ export default function SettingsPage() {
                                                     </label>
                                                     <select
                                                         id="settings-timezone"
-                                                        disabled={!isSuperAdmin}
+                                                        disabled={!canEditPlant}
                                                         value={plantDraft.timezone}
                                                         onChange={e =>
                                                             setPlantDraft({ ...plantDraft, timezone: e.target.value })
                                                         }
-                                                        className="w-full px-3.5 py-2.5 rounded-xl border text-xs font-semibold outline-none focus:border-blue-500 disabled:opacity-65"
+                                                        className="w-full px-3.5 py-2.5 rounded-xl border text-xs font-semibold outline-none focus:border-blue-500 disabled:opacity-65 disabled:cursor-not-allowed"
                                                         style={inputStyle}
                                                     >
                                                         {TIMEZONES.map(tz => (
@@ -1622,12 +1757,12 @@ export default function SettingsPage() {
                                                     </label>
                                                     <select
                                                         id="settings-currency"
-                                                        disabled={!isSuperAdmin}
+                                                        disabled={!canEditPlant}
                                                         value={plantDraft.currency}
                                                         onChange={e =>
                                                             setPlantDraft({ ...plantDraft, currency: e.target.value })
                                                         }
-                                                        className="w-full px-3.5 py-2.5 rounded-xl border text-xs font-semibold outline-none focus:border-blue-500 disabled:opacity-65"
+                                                        className="w-full px-3.5 py-2.5 rounded-xl border text-xs font-semibold outline-none focus:border-blue-500 disabled:opacity-65 disabled:cursor-not-allowed"
                                                         style={inputStyle}
                                                     >
                                                         {CURRENCIES.map(cur => (
@@ -1652,33 +1787,42 @@ export default function SettingsPage() {
                                                         <span
                                                             className="text-[10.5px] font-bold px-2 py-0.5 rounded-md"
                                                             style={{
-                                                                background: plantDraft.slackWebhookUrl?.trim()
+                                                                background: !isDemoLocked && plantDraft.slackWebhookUrl?.trim()
                                                                     ? 'var(--sf-running-bg)'
                                                                     : 'var(--sf-surface-2)',
-                                                                color: plantDraft.slackWebhookUrl?.trim()
+                                                                color: !isDemoLocked && plantDraft.slackWebhookUrl?.trim()
                                                                     ? 'var(--sf-running)'
                                                                     : 'var(--sf-muted)',
                                                             }}
                                                         >
-                                                            {plantDraft.slackWebhookUrl?.trim() ? 'Configured' : 'Not Configured'}
+                                                            {isDemoLocked
+                                                                ? 'Owner Only'
+                                                                : plantDraft.slackWebhookUrl?.trim()
+                                                                  ? 'Configured'
+                                                                  : 'Not Configured'}
                                                         </span>
                                                     </div>
                                                     <div className="flex items-center gap-2">
                                                         <input
                                                             id="settings-slack-webhook"
                                                             type="url"
-                                                            placeholder="https://hooks.slack.com/services/..."
-                                                            value={plantDraft.slackWebhookUrl ?? ''}
+                                                            disabled={!canEditPlant}
+                                                            placeholder={
+                                                                isDemoLocked
+                                                                    ? 'Locked in public demo mode — owner only'
+                                                                    : 'https://hooks.slack.com/services/...'
+                                                            }
+                                                            value={isDemoLocked ? '' : (plantDraft.slackWebhookUrl ?? '')}
                                                             onChange={e =>
                                                                 setPlantDraft({
                                                                     ...plantDraft,
                                                                     slackWebhookUrl: e.target.value,
                                                                 })
                                                             }
-                                                            className="flex-1 px-3.5 py-2.5 rounded-xl border sf-ops-num text-xs outline-none focus:border-blue-500"
+                                                            className="flex-1 px-3.5 py-2.5 rounded-xl border sf-ops-num text-xs outline-none focus:border-blue-500 disabled:opacity-65 disabled:cursor-not-allowed"
                                                             style={inputStyle}
                                                         />
-                                                        {plantDraft.slackWebhookUrl && (
+                                                        {canEditPlant && plantDraft.slackWebhookUrl && (
                                                             <button
                                                                 type="button"
                                                                 onClick={() =>
@@ -1704,12 +1848,25 @@ export default function SettingsPage() {
                                     {/* Automation & Alert Controls Panel */}
                                     <div className="rounded-2xl border overflow-hidden" style={panelStyle}>
                                         <div
-                                            className="px-6 py-4 border-b"
+                                            className="px-6 py-4 border-b flex items-center justify-between gap-2"
                                             style={{ borderColor: 'var(--sf-border)' }}
                                         >
                                             <h2 className="text-xs font-extrabold uppercase tracking-widest" style={{ color: 'var(--sf-muted)' }}>
                                                 Automation & Alerts
                                             </h2>
+                                            {isSuperAdmin && isDemoLocked && (
+                                                <span
+                                                    className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full border"
+                                                    style={{
+                                                        background: 'var(--sf-surface-2)',
+                                                        borderColor: 'var(--sf-border)',
+                                                        color: 'var(--sf-muted)',
+                                                    }}
+                                                >
+                                                    <Lock className="w-3 h-3" />
+                                                    Locked in Demo
+                                                </span>
+                                            )}
                                         </div>
 
                                         <div>
@@ -1756,7 +1913,7 @@ export default function SettingsPage() {
                                                         </span>
                                                         <ToggleSwitch
                                                             checked={row.checked}
-                                                            disabled={!isSuperAdmin}
+                                                            disabled={!canEditPlant}
                                                             onToggle={row.onToggle}
                                                             label={row.label}
                                                         />
@@ -1773,7 +1930,7 @@ export default function SettingsPage() {
                                                     background: 'var(--sf-surface-2)',
                                                 }}
                                             >
-                                                {plantDirty && data && (
+                                                {canEditPlant && plantDirty && data && (
                                                     <button
                                                         type="button"
                                                         onClick={() => setPlantDraft(data.plantSettings)}
@@ -1790,11 +1947,12 @@ export default function SettingsPage() {
                                                 )}
                                                 <button
                                                     type="submit"
-                                                    disabled={!plantDirty || savingPlant}
+                                                    disabled={!canEditPlant || !plantDirty || savingPlant}
+                                                    title={isDemoLocked ? 'Plant configuration is locked in public demo mode' : undefined}
                                                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
                                                 >
-                                                    <Save className="w-3.5 h-3.5" />
-                                                    <span>{savingPlant ? 'Saving…' : 'Save Plant Settings'}</span>
+                                                    {isDemoLocked ? <Lock className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
+                                                    <span>{isDemoLocked ? 'Locked in Demo' : savingPlant ? 'Saving…' : 'Save Plant Settings'}</span>
                                                 </button>
                                             </div>
                                         )}
@@ -1817,21 +1975,27 @@ export default function SettingsPage() {
                                         <input
                                             type="text"
                                             required
+                                            disabled={!canEditHalls}
                                             minLength={2}
                                             maxLength={100}
                                             value={newHallName}
                                             onChange={e => setNewHallName(e.target.value)}
-                                            placeholder="New factory hall name (e.g. Hall C — Packaging & Logistics)"
-                                            className="flex-1 px-3.5 py-2.5 rounded-xl border text-xs font-semibold outline-none focus:border-blue-500"
+                                            placeholder={
+                                                isDemoLocked
+                                                    ? 'Adding factory halls is locked in public demo mode'
+                                                    : 'New factory hall name (e.g. Hall C — Packaging & Logistics)'
+                                            }
+                                            className="flex-1 px-3.5 py-2.5 rounded-xl border text-xs font-semibold outline-none focus:border-blue-500 disabled:opacity-65 disabled:cursor-not-allowed"
                                             style={inputStyle}
                                         />
                                         <button
                                             type="submit"
-                                            disabled={creatingHall || newHallName.trim().length < 2}
+                                            disabled={!canEditHalls || creatingHall || newHallName.trim().length < 2}
+                                            title={isDemoLocked ? 'Factory hall management is locked in public demo mode' : undefined}
                                             className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0 transition-colors"
                                         >
-                                            <Plus className="w-3.5 h-3.5" />
-                                            <span>{creatingHall ? 'Adding…' : 'Add Hall'}</span>
+                                            {isDemoLocked ? <Lock className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                                            <span>{isDemoLocked ? 'Locked in Demo' : creatingHall ? 'Adding…' : 'Add Hall'}</span>
                                         </button>
                                     </form>
                                 )}
@@ -1995,17 +2159,18 @@ export default function SettingsPage() {
                                                                         <>
                                                                             <button
                                                                                 type="button"
+                                                                                disabled={!canEditHalls}
                                                                                 onClick={() => {
                                                                                     setConfirmDeleteHallId(null)
                                                                                     setEditingHallId(hall.id)
                                                                                     setEditingHallName(hall.name)
                                                                                 }}
-                                                                                className="p-1.5 rounded-lg border cursor-pointer"
+                                                                                className="p-1.5 rounded-lg border cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
                                                                                 style={{
                                                                                     borderColor: 'var(--sf-border)',
                                                                                     color: 'var(--sf-text-2)',
                                                                                 }}
-                                                                                title="Rename hall"
+                                                                                title={isDemoLocked ? 'Locked in public demo mode' : 'Rename hall'}
                                                                                 aria-label={`Rename ${hall.name}`}
                                                                             >
                                                                                 <Pencil className="w-3.5 h-3.5" />
@@ -2014,6 +2179,7 @@ export default function SettingsPage() {
                                                                             <button
                                                                                 type="button"
                                                                                 disabled={
+                                                                                    !canEditHalls ||
                                                                                     !hasServerCounts ||
                                                                                     !isEmpty ||
                                                                                     displayHalls.length <= 1 ||
@@ -2026,11 +2192,13 @@ export default function SettingsPage() {
                                                                                     color: 'var(--sf-error)',
                                                                                 }}
                                                                                 title={
-                                                                                    !isEmpty
-                                                                                        ? 'Remove machines and lines before deleting this hall'
-                                                                                        : displayHalls.length <= 1
-                                                                                          ? 'At least one factory hall must remain'
-                                                                                          : 'Delete empty hall'
+                                                                                    isDemoLocked
+                                                                                        ? 'Locked in public demo mode'
+                                                                                        : !isEmpty
+                                                                                          ? 'Remove machines and lines before deleting this hall'
+                                                                                          : displayHalls.length <= 1
+                                                                                            ? 'At least one factory hall must remain'
+                                                                                            : 'Delete empty hall'
                                                                                 }
                                                                                 aria-label={`Delete ${hall.name}`}
                                                                             >
@@ -2176,7 +2344,7 @@ export default function SettingsPage() {
                                             <h2 className="text-xs font-extrabold uppercase tracking-widest" style={{ color: 'var(--sf-muted)' }}>
                                                 Raw Telemetry Retention Policy
                                             </h2>
-                                            {!isSuperAdmin && (
+                                            {!canEditRetention && (
                                                 <span
                                                     className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full border"
                                                     style={{
@@ -2184,9 +2352,14 @@ export default function SettingsPage() {
                                                         borderColor: 'var(--sf-border)',
                                                         color: 'var(--sf-muted)',
                                                     }}
+                                                    title={
+                                                        isSuperAdmin && isDemoLocked
+                                                            ? 'Telemetry retention window is locked in public demo mode'
+                                                            : undefined
+                                                    }
                                                 >
                                                     <Lock className="w-3 h-3" />
-                                                    Managed by Super Admin
+                                                    {isSuperAdmin && isDemoLocked ? 'Locked in Demo' : 'Managed by Super Admin'}
                                                 </span>
                                             )}
                                         </div>
@@ -2208,10 +2381,10 @@ export default function SettingsPage() {
                                                             min={1}
                                                             max={3650}
                                                             required
-                                                            disabled={!isSuperAdmin}
+                                                            disabled={!canEditRetention}
                                                             value={retentionDaysDraft}
                                                             onChange={e => setRetentionDaysDraft(Number(e.target.value))}
-                                                            className="w-28 px-3.5 py-2 rounded-xl border sf-ops-num text-xs font-extrabold outline-none focus:border-blue-500 disabled:opacity-65"
+                                                            className="w-28 px-3.5 py-2 rounded-xl border sf-ops-num text-xs font-extrabold outline-none focus:border-blue-500 disabled:opacity-65 disabled:cursor-not-allowed"
                                                             style={inputStyle}
                                                         />
                                                         {isSuperAdmin && (
@@ -2222,8 +2395,10 @@ export default function SettingsPage() {
                                                                         <button
                                                                             key={days}
                                                                             type="button"
+                                                                            disabled={!canEditRetention}
                                                                             onClick={() => setRetentionDaysDraft(days)}
-                                                                            className="sf-ops-num px-2.5 py-2 rounded-xl border text-[11px] font-bold cursor-pointer transition-colors"
+                                                                            title={isDemoLocked ? 'Retention window is locked in public demo mode' : undefined}
+                                                                            className="sf-ops-num px-2.5 py-2 rounded-xl border text-[11px] font-bold cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                                                             style={{
                                                                                 background: active
                                                                                     ? 'var(--sf-accent-soft)'
@@ -2247,7 +2422,7 @@ export default function SettingsPage() {
 
                                                 {isSuperAdmin && (
                                                     <div className="flex items-center gap-2">
-                                                        {confirmPurge ? (
+                                                        {canEditRetention && confirmPurge ? (
                                                             <>
                                                                 <button
                                                                     type="button"
@@ -2277,15 +2452,17 @@ export default function SettingsPage() {
                                                         ) : (
                                                             <button
                                                                 type="button"
+                                                                disabled={!canEditRetention}
                                                                 onClick={() => setConfirmPurge(true)}
-                                                                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer transition-colors hover:border-amber-500"
+                                                                title={isDemoLocked ? 'Manual telemetry purge is locked in public demo mode' : undefined}
+                                                                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer transition-colors hover:border-amber-500 disabled:opacity-45 disabled:cursor-not-allowed"
                                                                 style={{
                                                                     background: 'var(--sf-surface-2)',
                                                                     borderColor: 'var(--sf-border)',
                                                                     color: 'var(--sf-text)',
                                                                 }}
                                                             >
-                                                                <Database className="w-3.5 h-3.5 text-amber-500" />
+                                                                {isDemoLocked ? <Lock className="w-3.5 h-3.5" style={{ color: 'var(--sf-muted)' }} /> : <Database className="w-3.5 h-3.5 text-amber-500" />}
                                                                 <span>Purge Expired Samples Now</span>
                                                             </button>
                                                         )}
@@ -2302,7 +2479,7 @@ export default function SettingsPage() {
                                                     background: 'var(--sf-surface-2)',
                                                 }}
                                             >
-                                                {retentionDirty && (
+                                                {canEditRetention && retentionDirty && (
                                                     <button
                                                         type="button"
                                                         onClick={() =>
@@ -2323,15 +2500,154 @@ export default function SettingsPage() {
                                                 )}
                                                 <button
                                                     type="submit"
-                                                    disabled={!retentionDirty || savingRetention}
+                                                    disabled={!canEditRetention || !retentionDirty || savingRetention}
+                                                    title={isDemoLocked ? 'Telemetry retention window is locked in public demo mode' : undefined}
                                                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
                                                 >
-                                                    <Save className="w-3.5 h-3.5" />
-                                                    <span>{savingRetention ? 'Saving…' : 'Save Retention'}</span>
+                                                    {isDemoLocked ? <Lock className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
+                                                    <span>{isDemoLocked ? 'Locked in Demo' : savingRetention ? 'Saving…' : 'Save Retention'}</span>
                                                 </button>
                                             </div>
                                         )}
                                     </form>
+
+                                    {/* Demo Sandbox Governance (Auto-Heal & Soft Reset) */}
+                                    {isDemoMode && demoMode && (
+                                        <div className="rounded-2xl border overflow-hidden" style={panelStyle}>
+                                            <div
+                                                className="px-6 py-4 border-b flex flex-wrap items-center justify-between gap-2"
+                                                style={{ borderColor: 'var(--sf-border)' }}
+                                            >
+                                                <h2 className="text-xs font-extrabold uppercase tracking-widest" style={{ color: 'var(--sf-muted)' }}>
+                                                    Demo Sandbox Auto-Heal & Soft Reset
+                                                </h2>
+                                                <span
+                                                    className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full border"
+                                                    style={
+                                                        isDemoOwner
+                                                            ? {
+                                                                  background: 'var(--sf-running-bg)',
+                                                                  borderColor: 'color-mix(in srgb, var(--sf-running) 35%, transparent)',
+                                                                  color: 'var(--sf-running)',
+                                                              }
+                                                            : {
+                                                                  background: 'var(--sf-surface-2)',
+                                                                  borderColor: 'var(--sf-border)',
+                                                                  color: 'var(--sf-muted)',
+                                                              }
+                                                    }
+                                                >
+                                                    {isDemoOwner ? (
+                                                        <>
+                                                            <ShieldCheck className="w-3 h-3" />
+                                                            Owner Controls Unlocked
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <Lock className="w-3 h-3" />
+                                                            Automated Schedule
+                                                        </>
+                                                    )}
+                                                </span>
+                                            </div>
+
+                                            <div>
+                                                {[
+                                                    {
+                                                        label: 'Auto-Heal Check Cadence',
+                                                        val: `Every ${demoMode.autoHealIntervalMinutes}m (resumes lines halted >${demoMode.haltedLineHealMinutes}m)`,
+                                                    },
+                                                    {
+                                                        label: 'Soft Reset Cadence',
+                                                        val: `Every ${demoMode.softResetIntervalHours}h (preserves telemetry & OEE history)`,
+                                                    },
+                                                    {
+                                                        label: 'Last Auto-Heal Sweep',
+                                                        val: formatDateShort(demoMode.lastAutoHealAtUtc),
+                                                    },
+                                                    {
+                                                        label: 'Last Soft Reset',
+                                                        val: formatDateShort(demoMode.lastSoftResetAtUtc),
+                                                    },
+                                                    {
+                                                        label: 'Next Scheduled Soft Reset',
+                                                        val: formatDateShort(demoMode.nextSoftResetAtUtc),
+                                                    },
+                                                ].map((row, idx) => (
+                                                    <div
+                                                        key={row.label}
+                                                        className={`px-6 py-3.5 flex flex-wrap items-center justify-between gap-4 text-xs ${idx > 0 ? 'border-t' : ''}`}
+                                                        style={{ borderColor: 'var(--sf-border)' }}
+                                                    >
+                                                        <span className="font-semibold" style={{ color: 'var(--sf-text-2)' }}>
+                                                            {row.label}
+                                                        </span>
+                                                        <span className="sf-ops-num font-extrabold">{row.val}</span>
+                                                    </div>
+                                                ))}
+                                            </div>
+
+                                            {isDemoOwner && (
+                                                <div
+                                                    className="px-6 py-3.5 border-t flex flex-wrap items-center justify-end gap-2"
+                                                    style={{
+                                                        borderColor: 'var(--sf-border)',
+                                                        background: 'var(--sf-surface-2)',
+                                                    }}
+                                                >
+                                                    <button
+                                                        type="button"
+                                                        disabled={runningAutoHeal || runningSoftReset}
+                                                        onClick={() => void handleRunDemoAutoHeal()}
+                                                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold cursor-pointer disabled:opacity-50"
+                                                        style={{
+                                                            background: 'var(--sf-surface)',
+                                                            borderColor: 'var(--sf-border)',
+                                                            color: 'var(--sf-text)',
+                                                        }}
+                                                    >
+                                                        <Activity className="w-3.5 h-3.5" style={{ color: 'var(--sf-running)' }} />
+                                                        <span>{runningAutoHeal ? 'Healing…' : 'Run Auto-Heal Now'}</span>
+                                                    </button>
+
+                                                    {confirmSoftReset ? (
+                                                        <>
+                                                            <button
+                                                                type="button"
+                                                                disabled={runningSoftReset}
+                                                                onClick={() => void handleRunDemoSoftReset()}
+                                                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                                                            >
+                                                                <RotateCcw className="w-3.5 h-3.5" />
+                                                                <span>{runningSoftReset ? 'Resetting…' : 'Confirm Soft Reset'}</span>
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setConfirmSoftReset(false)}
+                                                                className="px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer"
+                                                                style={{
+                                                                    borderColor: 'var(--sf-border)',
+                                                                    color: 'var(--sf-text-2)',
+                                                                }}
+                                                            >
+                                                                Cancel
+                                                            </button>
+                                                        </>
+                                                    ) : (
+                                                        <button
+                                                            type="button"
+                                                            disabled={runningAutoHeal || runningSoftReset}
+                                                            onClick={() => setConfirmSoftReset(true)}
+                                                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50 transition-colors"
+                                                        >
+                                                            <RotateCcw className="w-3.5 h-3.5" />
+                                                            <span>Run Soft Reset Now</span>
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
                                 </div>
                             )
                         )}

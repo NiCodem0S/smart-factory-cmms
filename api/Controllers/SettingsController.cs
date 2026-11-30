@@ -4,6 +4,7 @@ using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using SmartFactoryCMMS.Api.Configuration;
@@ -11,6 +12,7 @@ using SmartFactoryCMMS.Api.Data;
 using SmartFactoryCMMS.Api.DTOs;
 using SmartFactoryCMMS.Api.Helpers.Enums;
 using SmartFactoryCMMS.Api.Models;
+using SmartFactoryCMMS.Api.Security;
 using SmartFactoryCMMS.Api.Services;
 using SmartFactoryCMMS.Api.Services.Abstract;
 using SmartFactoryCMMS.Api.Simulation;
@@ -27,9 +29,14 @@ public sealed class SettingsController(
     IPasswordHasher<User> passwordHasher,
     IJwtTokenService jwtTokenService,
     IOptions<SimulationOptions> simulationOptions,
-    IServiceProvider serviceProvider) : ControllerBase
+    IServiceProvider serviceProvider,
+    IDemoModeService? demoMode = null) : ControllerBase
 {
     private const string RefreshTokenCookieName = "cmms_refresh_token";
+    private IDemoModeService Demo => demoMode ?? DemoModeService.Disabled;
+
+    private ObjectResult DemoLocked(string message) =>
+        StatusCode(StatusCodes.Status403Forbidden, new { message });
 
     private static readonly HashSet<string> AllowedCurrencies = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -86,7 +93,7 @@ public sealed class SettingsController(
             sys.Timezone,
             sys.Currency,
             sys.PeakPowerLimitMw,
-            userContext.IsSuperAdmin ? sys.SlackWebhookUrl : null,
+            userContext.IsSuperAdmin && !Demo.IsRestricted(userContext) ? sys.SlackWebhookUrl : null,
             sys.RawTelemetryRetentionDays,
             sys.EnableEmailAlerts,
             effectiveAutomation);
@@ -171,7 +178,8 @@ public sealed class SettingsController(
             plantDto,
             halls,
             runtimeDto,
-            nowUtc));
+            nowUtc,
+            Demo.GetStatus(userContext)));
     }
 
     [HttpPut("profile")]
@@ -182,6 +190,11 @@ public sealed class SettingsController(
         if (!userContext.IsAuthenticated || !userContext.UserId.HasValue)
         {
             return Unauthorized();
+        }
+
+        if (Demo.IsRestricted(userContext))
+        {
+            return DemoLocked("Profile details are locked in public demo mode.");
         }
 
         var fullName = (dto.FullName ?? string.Empty).Trim();
@@ -227,7 +240,9 @@ public sealed class SettingsController(
             Role = entity.Role,
             FactoryHallId = entity.FactoryHallId,
             FactoryHallName = entity.FactoryHall?.Name,
-            IsActive = entity.IsActive
+            IsActive = entity.IsActive,
+            DemoModeEnabled = Demo.IsEnabled,
+            IsDemoOwner = Demo.IsOwner(userContext)
         };
 
         return Ok(new UpdateOwnProfileResponseDto(userDto, freshToken));
@@ -235,6 +250,7 @@ public sealed class SettingsController(
 
     [HttpGet("sessions")]
     [HttpGet("/api/auth/sessions")]
+    [EnableRateLimiting("auth-refresh")]
     public async Task<ActionResult<IReadOnlyList<ActiveSessionDto>>> GetActiveSessions(CancellationToken ct = default)
     {
         if (!userContext.IsAuthenticated || !userContext.UserId.HasValue)
@@ -248,6 +264,8 @@ public sealed class SettingsController(
 
     [HttpPost("change-password")]
     [HttpPost("/api/auth/change-password")]
+    [EnableRateLimiting("sensitive-write")]
+    [RequireCsrfHeader]
     public async Task<IActionResult> ChangePassword(
         [FromBody] ChangeOwnPasswordDto dto,
         CancellationToken ct = default)
@@ -257,14 +275,20 @@ public sealed class SettingsController(
             return Unauthorized();
         }
 
+        if (Demo.IsRestricted(userContext))
+        {
+            return DemoLocked("Password changes are locked in public demo mode.");
+        }
+
         if (string.IsNullOrWhiteSpace(dto.CurrentPassword) || string.IsNullOrWhiteSpace(dto.NewPassword))
         {
             return BadRequest(new { message = "Both current and new passwords are required." });
         }
 
-        if (dto.NewPassword.Length is < 8 or > 128)
+        var (pwValid, pwError) = PasswordPolicy.Validate(dto.NewPassword);
+        if (!pwValid)
         {
-            return BadRequest(new { message = "New password must be between 8 and 128 characters." });
+            return BadRequest(new { message = pwError });
         }
 
         if (dto.CurrentPassword == dto.NewPassword)
@@ -299,16 +323,26 @@ public sealed class SettingsController(
         }
 
         await db.SaveChangesAsync(ct);
+        serviceProvider.GetService<SecurityAuditLogger>()?.Record(
+            "settings.change_password", "success", entity.Email, entity.Id.ToString(),
+            HttpContext?.Connection?.RemoteIpAddress?.ToString(), $"revokedOtherSessions={otherSessions.Count}");
         return Ok(new { message = "Password updated successfully.", revokedOtherSessions = otherSessions.Count });
     }
 
     [HttpDelete("sessions/{sessionId:guid}")]
     [HttpDelete("/api/auth/sessions/{sessionId:guid}")]
+    [EnableRateLimiting("auth-refresh")]
+    [RequireCsrfHeader]
     public async Task<IActionResult> RevokeSession(Guid sessionId, CancellationToken ct = default)
     {
         if (!userContext.IsAuthenticated || !userContext.UserId.HasValue)
         {
             return Unauthorized();
+        }
+
+        if (Demo.IsRestricted(userContext))
+        {
+            return DemoLocked("Revoking other sessions on shared demo accounts is disabled in public demo mode.");
         }
 
         var userId = userContext.UserId.Value;
@@ -337,11 +371,18 @@ public sealed class SettingsController(
 
     [HttpPost("sessions/revoke-others")]
     [HttpPost("/api/auth/sessions/revoke-others")]
+    [EnableRateLimiting("auth-refresh")]
+    [RequireCsrfHeader]
     public async Task<IActionResult> RevokeOtherSessions(CancellationToken ct = default)
     {
         if (!userContext.IsAuthenticated || !userContext.UserId.HasValue)
         {
             return Unauthorized();
+        }
+
+        if (Demo.IsRestricted(userContext))
+        {
+            return DemoLocked("Revoking other sessions on shared demo accounts is disabled in public demo mode.");
         }
 
         var userId = userContext.UserId.Value;
@@ -367,6 +408,7 @@ public sealed class SettingsController(
     }
 
     [Authorize(Roles = "SuperAdmin")]
+    [EnableRateLimiting("sensitive-write")]
     [HttpPut("plant")]
     public async Task<ActionResult<PlantSystemSettingsDto>> UpdatePlantSettings(
         [FromBody] UpdatePlantSettingsDto dto,
@@ -375,6 +417,11 @@ public sealed class SettingsController(
         if (!userContext.IsSuperAdmin)
         {
             return Forbid();
+        }
+
+        if (Demo.IsRestricted(userContext))
+        {
+            return DemoLocked("Site configuration, alerts, and Slack webhook settings are locked in public demo mode.");
         }
 
         var siteName = (dto.SiteName ?? string.Empty).Trim();
@@ -408,11 +455,16 @@ public sealed class SettingsController(
         string? webhook = string.IsNullOrWhiteSpace(dto.SlackWebhookUrl) ? null : dto.SlackWebhookUrl.Trim();
         if (webhook is not null)
         {
+            // Strict SSRF allowlist: only official Slack incoming webhook endpoints on HTTPS port 443 are permitted
             if (webhook.Length > 300 ||
                 !Uri.TryCreate(webhook, UriKind.Absolute, out var uri) ||
-                !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(uri.Host, "hooks.slack.com", StringComparison.OrdinalIgnoreCase) ||
+                !uri.IsDefaultPort ||
+                !string.IsNullOrEmpty(uri.UserInfo) ||
+                !uri.AbsolutePath.StartsWith("/services/", StringComparison.Ordinal))
             {
-                return BadRequest(new { message = "Webhook URL must be a valid HTTPS endpoint." });
+                return BadRequest(new { message = "Webhook URL must be a valid https://hooks.slack.com/services/... endpoint." });
             }
         }
 
@@ -460,6 +512,7 @@ public sealed class SettingsController(
         CancellationToken ct = default)
     {
         if (!userContext.IsSuperAdmin) return Forbid();
+        if (Demo.IsRestricted(userContext)) return DemoLocked("Factory hall management is locked in public demo mode.");
 
         var name = (dto.Name ?? string.Empty).Trim();
         if (name.Length is < 2 or > 100)
@@ -493,6 +546,7 @@ public sealed class SettingsController(
         CancellationToken ct = default)
     {
         if (!userContext.IsSuperAdmin) return Forbid();
+        if (Demo.IsRestricted(userContext)) return DemoLocked("Factory hall management is locked in public demo mode.");
 
         var name = (dto.Name ?? string.Empty).Trim();
         if (name.Length is < 2 or > 100)
@@ -528,6 +582,7 @@ public sealed class SettingsController(
     public async Task<IActionResult> DeleteHall(Guid hallId, CancellationToken ct = default)
     {
         if (!userContext.IsSuperAdmin) return Forbid();
+        if (Demo.IsRestricted(userContext)) return DemoLocked("Factory hall management is locked in public demo mode.");
 
         var hall = await db.FactoryHalls.FirstOrDefaultAsync(h => h.Id == hallId, ct);
         if (hall is null)
@@ -563,6 +618,7 @@ public sealed class SettingsController(
         CancellationToken ct = default)
     {
         if (!userContext.IsSuperAdmin) return Forbid();
+        if (Demo.IsRestricted(userContext)) return DemoLocked("Telemetry retention window is locked in public demo mode.");
 
         if (dto.RawTelemetryRetentionDays is < 1 or > 3650)
         {
@@ -590,37 +646,48 @@ public sealed class SettingsController(
     }
 
     [Authorize(Roles = "SuperAdmin")]
+    [EnableRateLimiting("sensitive-write")]
     [HttpPost("retention/purge")]
     public async Task<ActionResult<TelemetryPurgeResultDto>> RunRetentionPurge(CancellationToken ct = default)
     {
         if (!userContext.IsSuperAdmin) return Forbid();
+        if (Demo.IsRestricted(userContext)) return DemoLocked("Manual telemetry purge is locked in public demo mode.");
 
         var sys = await EnsureSystemSettingsAsync(ct);
         var days = Math.Clamp(sys.RawTelemetryRetentionDays, 1, 36500);
         var cutoffUtc = DateTime.UtcNow.AddDays(-days);
-        var batchSize = Math.Clamp(simulationOptions.Value.TelemetryCleanupBatchSize, 500, 10_000);
+        // Cap per-statement deletes at 500 rows to avoid SQL Server table lock escalation & deadlocks with live ingestion
+        var chunkSize = Math.Clamp(simulationOptions.Value.TelemetryCleanupBatchSize, 100, 500);
         var totalRemoved = 0;
 
         if (db.Database.IsRelational())
         {
-            // Bounded to 5 batches (up to 25k rows per manual trigger) so HTTP response stays snappy
-            for (int pass = 0; pass < 5; pass++)
+            // Bounded to 10 lock-safe batches (up to 5,000 rows per manual trigger) so HTTP response stays snappy
+            for (int pass = 0; pass < 10; pass++)
             {
-                var removed = await db.TelemetryRead
+                var ids = await db.TelemetryRead.AsNoTracking()
                     .Where(t => t.Timestamp < cutoffUtc)
                     .OrderBy(t => t.Timestamp)
                     .ThenBy(t => t.Id)
-                    .Take(batchSize)
+                    .Select(t => t.Id)
+                    .Take(chunkSize)
+                    .ToListAsync(ct);
+
+                if (ids.Count == 0) break;
+
+                var removed = await db.TelemetryRead
+                    .Where(t => ids.Contains(t.Id))
                     .ExecuteDeleteAsync(ct);
                 totalRemoved += removed;
-                if (removed < batchSize) break;
+                if (ids.Count < chunkSize || removed == 0) break;
+                await Task.Delay(100, ct);
             }
         }
         else
         {
             var expired = await db.TelemetryRead
                 .Where(t => t.Timestamp < cutoffUtc)
-                .Take(batchSize)
+                .Take(chunkSize)
                 .ToListAsync(ct);
             if (expired.Count > 0)
             {
@@ -631,6 +698,56 @@ public sealed class SettingsController(
         }
 
         return Ok(new TelemetryPurgeResultDto(totalRemoved, days, cutoffUtc));
+    }
+
+    [Authorize(Roles = "SuperAdmin")]
+    [EnableRateLimiting("sensitive-write")]
+    [HttpPost("demo/auto-heal")]
+    public async Task<ActionResult<DemoAutoHealResultDto>> RunDemoAutoHeal(CancellationToken ct = default)
+    {
+        if (!userContext.IsSuperAdmin) return Forbid();
+        if (Demo.IsEnabled && !Demo.IsOwner(userContext))
+        {
+            return DemoLocked("Manual Auto-Heal is restricted to the plant owner account.");
+        }
+
+        var maintenance = serviceProvider.GetService<DemoMaintenanceService>();
+        if (maintenance is null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Demo maintenance service unavailable." });
+        }
+
+        var result = await maintenance.RunAutoHealAsync(force: true, ct);
+        serviceProvider.GetService<SecurityAuditLogger>()?.Record(
+            "demo.auto_heal", "success", userContext.Email, userContext.UserId?.ToString(),
+            HttpContext?.Connection?.RemoteIpAddress?.ToString(),
+            $"lines={result.HealedLinesCount};machines={result.HealedMachinesCount}");
+        return Ok(result);
+    }
+
+    [Authorize(Roles = "SuperAdmin")]
+    [EnableRateLimiting("sensitive-write")]
+    [HttpPost("demo/reset")]
+    public async Task<ActionResult<DemoResetResultDto>> RunDemoSoftReset(CancellationToken ct = default)
+    {
+        if (!userContext.IsSuperAdmin) return Forbid();
+        if (Demo.IsEnabled && !Demo.IsOwner(userContext))
+        {
+            return DemoLocked("Demo soft reset is restricted to the plant owner account.");
+        }
+
+        var maintenance = serviceProvider.GetService<DemoMaintenanceService>();
+        if (maintenance is null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Demo maintenance service unavailable." });
+        }
+
+        var result = await maintenance.RunSoftResetAsync(ct);
+        serviceProvider.GetService<SecurityAuditLogger>()?.Record(
+            "demo.soft_reset", "success", userContext.Email, userContext.UserId?.ToString(),
+            HttpContext?.Connection?.RemoteIpAddress?.ToString(),
+            $"users={result.RemovedExtraUsers};machines={result.RemovedExtraMachines};lines={result.RemovedExtraLines};wos={result.RemovedExtraWorkOrders}");
+        return Ok(result);
     }
 
     private async Task<List<ActiveSessionDto>> GetActiveSessionsInternalAsync(
@@ -650,7 +767,7 @@ public sealed class SettingsController(
             .Select(t => new ActiveSessionDto(
                 t.Id,
                 SummarizeUserAgent(t.UserAgent),
-                string.IsNullOrWhiteSpace(t.CreatedByIp) ? null : t.CreatedByIp,
+                null,
                 DateTime.SpecifyKind(t.CreatedAt, DateTimeKind.Utc),
                 DateTime.SpecifyKind(t.ExpiresAt, DateTimeKind.Utc),
                 currentTokenHash is not null && string.Equals(t.TokenHash, currentTokenHash, StringComparison.OrdinalIgnoreCase)))

@@ -1,11 +1,13 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using SmartFactoryCMMS.Api.Data;
 using SmartFactoryCMMS.Api.DTOs;
 using SmartFactoryCMMS.Api.Helpers.Enums;
 using SmartFactoryCMMS.Api.Models;
+using SmartFactoryCMMS.Api.Security;
 using SmartFactoryCMMS.Api.Services.Abstract;
 
 namespace SmartFactoryCMMS.Api.Controllers;
@@ -17,8 +19,13 @@ namespace SmartFactoryCMMS.Api.Controllers;
 public sealed class TeamController(
     ApplicationDbContext db,
     IUserContext currentUser,
-    IPasswordHasher<User> passwordHasher) : ControllerBase
+    IPasswordHasher<User> passwordHasher,
+    ISecurityStampService? securityStamp = null,
+    HubConnectionTracker? hubConnections = null,
+    SecurityAuditLogger? audit = null,
+    IDemoModeService? demoMode = null) : ControllerBase
 {
+    private IDemoModeService Demo => demoMode ?? DemoModeService.Disabled;
     private bool HasAdminAccess() =>
         currentUser.IsAuthenticated &&
         (currentUser.IsSuperAdmin || (currentUser.IsHallAdmin && currentUser.FactoryHallId is not null));
@@ -55,7 +62,7 @@ public sealed class TeamController(
             usersQuery = usersQuery.Where(u => u.FactoryHallId == hid);
         }
 
-        var usersRaw = await usersQuery
+        var usersRaw = (await usersQuery
             .OrderByDescending(u => u.IsActive)
             .ThenBy(u => u.Role)
             .ThenBy(u => u.FullName)
@@ -69,7 +76,9 @@ public sealed class TeamController(
                 u.FactoryHallId,
                 FactoryHallName = u.FactoryHall != null ? u.FactoryHall.Name : null
             })
-            .ToListAsync(ct);
+            .ToListAsync(ct))
+            .Where(u => !Demo.ShouldHideUser(u.Email, currentUser))
+            .ToList();
 
         var userIds = usersRaw.Select(u => u.Id).ToArray();
 
@@ -167,12 +176,26 @@ public sealed class TeamController(
     }
 
     [HttpPost("users")]
+    [EnableRateLimiting("sensitive-write")]
     public async Task<ActionResult<TeamMemberDto>> CreateUser(
         [FromBody] CreateTeamUserRequestDto request,
         CancellationToken ct = default)
     {
         if (!HasAdminAccess()) return Forbid();
+        if (Demo.IsRestricted(currentUser))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                message = "User provisioning is locked in public demo mode."
+            });
+        }
         if (!ModelState.IsValid) return ValidationProblem(ModelState);
+
+        var (pwValid, pwError) = PasswordPolicy.Validate(request.Password);
+        if (!pwValid)
+        {
+            return BadRequest(new { message = pwError });
+        }
 
         var targetRole = request.Role;
         Guid? targetHallId = request.FactoryHallId;
@@ -230,6 +253,9 @@ public sealed class TeamController(
         db.Users.Add(entity);
         await db.SaveChangesAsync(ct);
 
+        audit?.Record("team.create_user", "success", currentUser.Email, entity.Id.ToString(),
+            HttpContext?.Connection?.RemoteIpAddress?.ToString(), $"role={entity.Role}");
+
         return Ok(new TeamMemberDto(
             entity.Id,
             entity.FullName,
@@ -248,12 +274,20 @@ public sealed class TeamController(
     }
 
     [HttpPut("users/{id:guid}")]
+    [EnableRateLimiting("sensitive-write")]
     public async Task<IActionResult> UpdateUser(
         Guid id,
         [FromBody] UpdateTeamUserRequestDto request,
         CancellationToken ct = default)
     {
         if (!HasAdminAccess()) return Forbid();
+        if (Demo.IsRestricted(currentUser))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                message = "User access management is locked in public demo mode."
+            });
+        }
         if (!ModelState.IsValid) return ValidationProblem(ModelState);
 
         var target = await db.Users.SingleOrDefaultAsync(u => u.Id == id, ct);
@@ -322,17 +356,45 @@ public sealed class TeamController(
         }
 
         await db.SaveChangesAsync(ct);
+
+        if (shouldRevokeSessions)
+        {
+            if (securityStamp is not null)
+            {
+                await securityStamp.RevokeUserTokensAsync(target.Id, ct);
+            }
+            hubConnections?.DisconnectUser(target.Id);
+        }
+
+        audit?.Record("team.update_user", "success", currentUser.Email, target.Id.ToString(),
+            HttpContext?.Connection?.RemoteIpAddress?.ToString(),
+            $"role={target.Role};active={target.IsActive};revoked={shouldRevokeSessions}");
+
         return Ok(new { message = "User account updated." });
     }
 
     [HttpPost("users/{id:guid}/reset-password")]
+    [EnableRateLimiting("sensitive-write")]
     public async Task<IActionResult> ResetPassword(
         Guid id,
         [FromBody] ResetUserPasswordRequestDto request,
         CancellationToken ct = default)
     {
         if (!HasAdminAccess()) return Forbid();
+        if (Demo.IsRestricted(currentUser))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                message = "Password resets are locked in public demo mode."
+            });
+        }
         if (!ModelState.IsValid) return ValidationProblem(ModelState);
+
+        var (pwValid, pwError) = PasswordPolicy.Validate(request.NewPassword);
+        if (!pwValid)
+        {
+            return BadRequest(new { message = pwError });
+        }
 
         var target = await db.Users.SingleOrDefaultAsync(u => u.Id == id, ct);
         if (target is null) return NotFound(new { message = "User not found." });
@@ -348,6 +410,15 @@ public sealed class TeamController(
         target.PasswordHash = passwordHasher.HashPassword(target, request.NewPassword);
         await RevokeActiveTokensAsync(target.Id, ct);
         await db.SaveChangesAsync(ct);
+
+        if (securityStamp is not null)
+        {
+            await securityStamp.RevokeUserTokensAsync(target.Id, ct);
+        }
+        hubConnections?.DisconnectUser(target.Id);
+
+        audit?.Record("team.reset_password", "success", currentUser.Email, target.Id.ToString(),
+            HttpContext?.Connection?.RemoteIpAddress?.ToString());
 
         return Ok(new { message = "Password reset and active sessions revoked." });
     }

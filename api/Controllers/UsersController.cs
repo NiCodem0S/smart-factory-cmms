@@ -3,6 +3,8 @@ using Microsoft.AspNetCore.Mvc;
 using SmartFactoryCMMS.Api.DTOs;
 using SmartFactoryCMMS.Api.Helpers.Enums;
 using SmartFactoryCMMS.Api.Repositories.Abstract;
+using SmartFactoryCMMS.Api.Security;
+using SmartFactoryCMMS.Api.Services.Abstract;
 
 namespace SmartFactoryCMMS.Api.Controllers
 {
@@ -12,10 +14,17 @@ namespace SmartFactoryCMMS.Api.Controllers
     public class UsersController : ControllerBase
     {
         private readonly IUserRepository _userRepository;
+        private readonly IUserContext? _userContext;
+        private readonly IDemoModeService _demoMode;
 
-        public UsersController(IUserRepository userRepository)
+        public UsersController(
+            IUserRepository userRepository,
+            IUserContext? userContext = null,
+            IDemoModeService? demoMode = null)
         {
             _userRepository = userRepository;
+            _userContext = userContext;
+            _demoMode = demoMode ?? DemoModeService.Disabled;
         }
 
         [HttpGet]
@@ -25,6 +34,10 @@ namespace SmartFactoryCMMS.Api.Controllers
             CancellationToken ct = default)
         {
             var users = await _userRepository.GetUsersAsync(role, hallId, ct);
+            if (_userContext is not null)
+            {
+                users = users.Where(u => !_demoMode.ShouldHideUser(u.Email, _userContext)).ToList();
+            }
             return Ok(users);
         }
 
@@ -33,7 +46,7 @@ namespace SmartFactoryCMMS.Api.Controllers
         {
             var user = await _userRepository.GetUserProfileAsync(id, ct);
 
-            if (user == null)
+            if (user == null || (_userContext is not null && _demoMode.ShouldHideUser(user.Email, _userContext)))
             {
                 return NotFound(new { message = $"User with ID {id} not found." });
             }

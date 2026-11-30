@@ -22,7 +22,16 @@ export default function SimulationAutomationControl({ automation, onChange }: { 
         <p className="mt-2 text-[10px] text-slate-400">Routine repair delay: {automation.repairMinSeconds}–{automation.repairMaxSeconds}s · Recovery takes priority when no line is green.</p>
       </div></div>
       <div className="flex flex-wrap items-center gap-4 text-xs"><span className="text-slate-400"><strong className="text-emerald-600">{automation.healthyLinesInView}</strong> green in this view</span><span className="text-slate-400"><strong className="text-blue-600">{automation.pendingRepairsInView}</strong> queued repairs</span>
-        {user?.role === 'SuperAdmin' && <button onClick={() => void toggle()} disabled={busy} className="flex items-center gap-2 rounded-xl bg-slate-900 px-3 py-2.5 text-[11px] font-semibold text-white transition hover:bg-slate-700 disabled:opacity-50">{automation.enabled ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}{busy ? 'Saving…' : automation.enabled ? 'Pause auto recovery' : 'Enable auto recovery'}</button>}
+        {user?.role === 'SuperAdmin' && (
+          <button
+            onClick={() => void toggle()}
+            disabled={busy}
+            className="flex items-center gap-2 rounded-xl bg-slate-900 px-3 py-2.5 text-[11px] font-semibold text-white transition hover:bg-slate-700 disabled:opacity-50"
+          >
+            {automation.enabled ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+            {busy ? 'Saving…' : automation.enabled ? 'Pause auto recovery' : 'Enable auto recovery'}
+          </button>
+        )}
       </div>
     </div>
     {(error || automation.warning) && <p role="alert" className="mt-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">{error || automation.warning}</p>}

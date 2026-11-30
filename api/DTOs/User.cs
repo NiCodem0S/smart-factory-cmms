@@ -10,5 +10,7 @@ namespace SmartFactoryCMMS.Api.DTOs
         public Guid? FactoryHallId { get; set; }
         public string? FactoryHallName { get; set; }
         public bool IsActive { get; set; }
+        public bool DemoModeEnabled { get; set; }
+        public bool IsDemoOwner { get; set; }
     }
 }

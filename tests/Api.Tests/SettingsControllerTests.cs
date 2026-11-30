@@ -131,6 +131,7 @@ public sealed class SettingsControllerTests
         Assert.Null(overview.PlantSettings.SlackWebhookUrl);
         var sess = Assert.Single(overview.Sessions);
         Assert.Equal("Chrome · Windows", sess.DeviceSummary);
+        Assert.Null(sess.IpAddress);
 
         // Email conflict rejected, valid profile update returns fresh JWT
         Assert.IsType<ConflictObjectResult>((await ctrl.UpdateProfile(new("Anna Updated", "taken@sf.local"))).Result);

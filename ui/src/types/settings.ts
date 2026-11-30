@@ -51,6 +51,35 @@ export interface SettingsRuntimeHealth {
     newestTelemetryUtc: string | null
 }
 
+export interface DemoModeStatus {
+    isEnabled: boolean
+    isDemoOwner: boolean
+    autoHealIntervalMinutes: number
+    haltedLineHealMinutes: number
+    softResetIntervalHours: number
+    lastAutoHealAtUtc: string | null
+    lastSoftResetAtUtc: string | null
+    nextSoftResetAtUtc: string | null
+}
+
+export interface DemoAutoHealResult {
+    healedLinesCount: number
+    healedMachinesCount: number
+    executedAtUtc: string
+}
+
+export interface DemoResetResult {
+    removedExtraUsers: number
+    removedExtraMachines: number
+    removedExtraLines: number
+    removedExtraProducts: number
+    removedExtraHalls: number
+    removedExtraWorkOrders: number
+    resetProfilesCount: number
+    healedLinesCount: number
+    executedAtUtc: string
+}
+
 export interface SettingsOverview {
     profile: SettingsProfile
     sessions: ActiveSessionItem[]
@@ -58,6 +87,7 @@ export interface SettingsOverview {
     halls: SettingsHallItem[]
     runtimeHealth: SettingsRuntimeHealth | null
     generatedAtUtc: string
+    demoMode?: DemoModeStatus | null
 }
 
 export interface UpdateOwnProfileResponse {

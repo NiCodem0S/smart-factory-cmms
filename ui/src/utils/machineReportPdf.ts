@@ -8,7 +8,7 @@ export interface MachinePdfReportInput {
     temperature: number | null | undefined
     vibration: number | null | undefined
     powerLoadKw: number | null | undefined
-    networkLatencyMs: number | null | undefined
+    outputRatePerHour: number | null | undefined
     continuousOperationLabel: string
     totalOperatingHoursLabel: string
     totalProducedCount: number
@@ -239,7 +239,11 @@ function renderReportCanvas(input: MachinePdfReportInput): HTMLCanvasElement {
         { label: 'CURRENT TEMP', val: formatNum(input.temperature, ' °C'), color: '#0f172a' },
         { label: 'VIBRATION', val: formatNum(input.vibration, ' mm/s'), color: '#0f172a' },
         { label: 'ENERGY LOAD', val: formatNum(input.powerLoadKw, ' kW'), color: '#ca8a04' },
-        { label: 'NETWORK PING', val: formatNum(input.networkLatencyMs, ' ms'), color: '#2563eb' },
+        {
+            label: 'OUTPUT RATE',
+            val: formatNum(input.outputRatePerHour, ' units/h'),
+            color: (input.outputRatePerHour ?? 0) > 0 ? '#2563eb' : '#64748b',
+        },
     ]
     metrics.forEach((m, i) => {
         const mx = padX + i * (metricW + metricGap)

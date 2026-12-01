@@ -39,7 +39,7 @@ type ExplorerMode = 'table' | 'grid' | 'radar'
 type SortKey = 'stress' | 'name' | 'temp' | 'vib' | 'power' | 'tickets' | 'produced'
 
 function MiniSparkline({ values, color }: { values: number[]; color: string }) {
-    const series = values.length >= 2 ? values.slice(-14) : values.length === 1 ? [values[0], values[0]] : []
+    const series = values.length >= 2 ? values.slice(-16) : values.length === 1 ? [values[0], values[0]] : []
     if (!series.length) {
         return (
             <span className="w-[106px] h-[30px] shrink-0 flex items-center justify-end text-xs" style={{ color: 'var(--sf-muted)' }}>
@@ -48,22 +48,36 @@ function MiniSparkline({ values, color }: { values: number[]; color: string }) {
         )
     }
 
-    const min = Math.min(...series) * 0.94
-    const max = Math.max(...series, min + 1) * 1.04
-    const span = Math.max(max - min, 1)
+    const rawMin = Math.min(...series)
+    const rawMax = Math.max(...series)
+    const rawSpan = rawMax - rawMin
     const w = 106
     const h = 30
-    const d = series
-        .map((v, i, arr) => {
-            const x = arr.length > 1 ? (i / (arr.length - 1)) * w : w
-            const y = h - ((v - min) / span) * (h - 5) - 2.5
-            return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`
-        })
+    const padY = 3.5
+
+    // Autoscale tightly to actual fluctuation so realistic ±0.3–1.5°C waves are clearly visible
+    const pad = rawSpan < 0.01 ? 1 : Math.max(rawSpan * 0.2, 0.15)
+    const min = rawMin - pad
+    const max = rawMax + pad
+    const span = max - min
+
+    const points = series.map((v, i, arr) => {
+        const x = arr.length > 1 ? (i / (arr.length - 1)) * (w - 3) + 1 : w - 2
+        const y = rawSpan < 0.01 ? h / 2 : h - padY - ((v - min) / span) * (h - padY * 2)
+        return { x, y }
+    })
+
+    const d = points
+        .map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`)
         .join(' ')
+    const areaD = `${d} L${points[points.length - 1].x.toFixed(1)},${h} L${points[0].x.toFixed(1)},${h} Z`
+    const last = points[points.length - 1]
 
     return (
-        <svg viewBox={`0 0 ${w} ${h}`} className="w-[106px] h-[30px] overflow-visible shrink-0">
-            <path d={d} fill="none" stroke={color} strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+        <svg viewBox={`0 0 ${w} ${h}`} className="w-[106px] h-[30px] overflow-visible shrink-0" aria-hidden="true">
+            <path d={areaD} fill={color} fillOpacity="0.10" />
+            <path d={d} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            <circle cx={last.x.toFixed(1)} cy={last.y.toFixed(1)} r="2.2" fill={color} />
         </svg>
     )
 }
@@ -228,6 +242,8 @@ export default function StressRadarExplorer({
 
     const sparkValues = (m: DashboardMachine) => {
         const hist = tempHistoryByMachine[m.id]
+        if (hist && hist.length >= 2) return hist
+        if (m.recentTemperatures && m.recentTemperatures.length > 0) return m.recentTemperatures
         if (hist && hist.length > 0) return hist
         const cur = m.latestTelemetry?.temperature
         return cur !== null && cur !== undefined && Number.isFinite(cur) ? [cur] : []

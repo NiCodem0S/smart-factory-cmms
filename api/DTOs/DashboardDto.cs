@@ -32,7 +32,8 @@ public sealed record DashboardMachineDto(
     double TotalOperatingHours = 0,
     double CycleTimeSeconds = 5.0,
     string? Icon = null,
-    TelemetrySource TelemetrySource = TelemetrySource.Simulated);
+    TelemetrySource TelemetrySource = TelemetrySource.Simulated,
+    IReadOnlyList<decimal>? RecentTemperatures = null);
 
 public sealed record DashboardTelemetryDto(
     DateTime TimestampUtc,

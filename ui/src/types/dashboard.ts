@@ -25,6 +25,7 @@ export interface DashboardMachine {
     cycleTimeSeconds?: number
     icon?: string | null
     telemetrySource?: TelemetrySource
+    recentTemperatures?: number[] | null
 }
 
 export interface DashboardIncident {

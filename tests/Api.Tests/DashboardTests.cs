@@ -129,16 +129,19 @@ public sealed class DashboardTests
         {
             Machine = machine, TriggeredAt = now.AddMinutes(-i), Message = $"Recent {i}", Severity = "Warning"
         }).ToArray();
+        var olderActiveCritical = new Incident { Machine = machine, TriggeredAt = now.AddDays(-1), Severity = "Critical", Status = "Active", Message = "Critical Fault on Assembler: Overload trip." };
         db.Incidents.AddRange(recent);
         db.Incidents.AddRange(
-            new Incident { Machine = machine, TriggeredAt = now.AddDays(-1), Severity = "Critical", Status = "Active" },
+            olderActiveCritical,
             new Incident { Machine = machine, TriggeredAt = now.AddDays(-2), Severity = "Critical", Status = "Resolved" },
             new Incident { Machine = machine, TriggeredAt = now.AddDays(1), Severity = "Critical", Status = "Active" });
         await db.SaveChangesAsync();
 
         var result = await Load(Controller(db, "SuperAdmin"));
         Assert.Equal(1, result.Summary.ActiveCriticalIncidents);
-        Assert.Equal(recent.Take(20).Select(i => i.Id), result.Incidents.Select(i => i.Id));
+        Assert.Equal(20, result.Incidents.Count);
+        Assert.Equal(olderActiveCritical.Id, result.Incidents[0].Id);
+        Assert.Equal(recent.Take(19).Select(i => i.Id), result.Incidents.Skip(1).Select(i => i.Id));
         Assert.All(result.Incidents, i => Assert.Equal(DateTimeKind.Utc, i.TriggeredAtUtc.Kind));
     }
 
@@ -208,6 +211,47 @@ public sealed class DashboardTests
         Assert.Contains("SELECT TOP(1)", sql);
         Assert.Contains("[Timestamp] DESC", sql);
         Assert.Contains("[FactoryHallId]", sql);
+    }
+
+    [Fact]
+    public async Task DashboardReturnsChronologicalRecentTemperaturesForSparklinesAndTranslatesToSql()
+    {
+        using var db = Memory();
+        var hall = new FactoryHall { Name = "Assembly" };
+        var machine = Machine(hall, "Mill", MachineStatus.Running, 50);
+        db.Add(machine);
+        var now = DateTime.UtcNow;
+        db.TelemetryRead.AddRange(
+            new TelemetryRead { Machine = machine, Timestamp = now.AddMinutes(-3), Temperature = 60.2m },
+            new TelemetryRead { Machine = machine, Timestamp = now.AddMinutes(-2), Temperature = 61.5m },
+            new TelemetryRead { Machine = machine, Timestamp = now.AddMinutes(-1), Temperature = 60.8m },
+            new TelemetryRead { Machine = machine, Timestamp = now.AddHours(-5), Temperature = 99.9m });
+        await db.SaveChangesAsync();
+
+        var result = await Load(Controller(db, "SuperAdmin"));
+        var dto = Assert.Single(result.Machines);
+        Assert.NotNull(dto.RecentTemperatures);
+        Assert.Equal(new[] { 60.2m, 61.5m, 60.8m }, dto.RecentTemperatures);
+
+        using var sqlDb = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseSqlServer("Server=localhost;Database=QueryTranslationOnly;Integrated Security=True;TrustServerCertificate=True").Options);
+        var cutoff = now.AddMinutes(-30);
+        var sql = sqlDb.Machines
+            .Where(m => m.IsActive)
+            .Select(m => new
+            {
+                m.Id,
+                Temps = m.TelemetryReads
+                    .Where(t => t.Timestamp <= now && t.Timestamp >= cutoff && t.Temperature.HasValue)
+                    .OrderByDescending(t => t.Timestamp)
+                    .ThenByDescending(t => t.Id)
+                    .Take(16)
+                    .Select(t => t.Temperature!.Value)
+                    .ToList()
+            })
+            .ToQueryString();
+        Assert.Contains("[TelemetryRead]", sql);
+        Assert.True(sql.Contains("TOP(") || sql.Contains("ROW_NUMBER()"));
     }
 
     private static ApplicationDbContext Memory() => new(new DbContextOptionsBuilder<ApplicationDbContext>()

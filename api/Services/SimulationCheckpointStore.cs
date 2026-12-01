@@ -141,8 +141,8 @@ public sealed class SimulationCheckpointStore(ApplicationDbContext db, Simulatio
             else if (change.NewStatus == MachineStatus.Running)
             {
                 var incidents = await db.Incidents.Where(i => i.MachineId == machine.Id && i.Status == "Active" &&
-                    i.Severity == "Warning" && i.Message.StartsWith("Simulation:")).ToListAsync(ct);
-                foreach (var incident in incidents.Concat(db.Incidents.Local.Where(i => i.MachineId == machine.Id && i.Status == "Active" && i.Severity == "Warning" && i.Message.StartsWith("Simulation:"))).Distinct())
+                    i.Severity == "Warning").ToListAsync(ct);
+                foreach (var incident in incidents.Concat(db.Incidents.Local.Where(i => i.MachineId == machine.Id && i.Status == "Active" && i.Severity == "Warning")).Distinct())
                 {
                     incident.Status = "Resolved";
                 }

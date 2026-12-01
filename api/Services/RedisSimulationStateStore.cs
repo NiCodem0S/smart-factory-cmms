@@ -26,7 +26,7 @@ public sealed class RedisSimulationStateStore(RedisConnectionProvider provider) 
             await connection.GetDatabase().PingAsync().WaitAsync(ct);
             return true;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             return false;
         }

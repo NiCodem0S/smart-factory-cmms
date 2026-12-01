@@ -18,7 +18,8 @@ public sealed partial class SimulationOrchestrator(
     IServiceScopeFactory scopes, ISimulationStateStore stateStore, TelemetryChannel history,
     IHubContext<TelemetryHub> hub, IOptions<SimulationOptions> options,
     SimulationDiagnostics diagnostics, ILogger<SimulationOrchestrator> logger,
-    ITelemetryHistoryQueue? streamQueue = null) : BackgroundService
+    ITelemetryHistoryQueue? streamQueue = null,
+    TimeProvider? timeProvider = null) : BackgroundService
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly ConcurrentDictionary<Guid, Worker> _workers = new();
@@ -29,6 +30,7 @@ public sealed partial class SimulationOrchestrator(
     private readonly List<Worker> _retired = new();
     private readonly SimulationOptions _options = options.Value;
     private readonly MachinePhysics _physics = new();
+    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private volatile bool _shuttingDown;
     private bool _initialized;
     public bool RedisAvailable { get; private set; }
@@ -181,7 +183,7 @@ public sealed partial class SimulationOrchestrator(
         var configuration = Configuration(machine);
         var store = services.GetRequiredService<ISimulationCheckpointStore>();
         var saved = await store.ReadAsync(machine.Id, ct);
-        var now = DateTimeOffset.UtcNow;
+        var now = _time.GetUtcNow();
         MachineSimState state;
         if (saved is null || reset)
         {
@@ -241,7 +243,7 @@ public sealed partial class SimulationOrchestrator(
                         return;
                     }
 
-                    await AdvanceOrFaultLocked(worker, DateTimeOffset.UtcNow, ct);
+                    await AdvanceOrFaultLocked(worker, _time.GetUtcNow(), ct);
                 }
                 finally
                 {
@@ -256,13 +258,32 @@ public sealed partial class SimulationOrchestrator(
     private bool ProductionAllowed(Guid? lineId) =>
         lineId is null || (_lineStatuses.TryGetValue(lineId.Value, out var status) && ProductionLinePolicy.IsProducing(status));
 
+    public static MachineSimState RebaseClockIfJumped(
+        MachineSimState state,
+        int tickIntervalMs,
+        DateTimeOffset now,
+        out TimeSpan? jumpedElapsed)
+    {
+        var utcNow = now.ToUniversalTime();
+        var elapsed = utcNow - state.LastTickAtUtc;
+        if (elapsed <= MachinePhysics.MaximumStepDuration)
+        {
+            jumpedElapsed = null;
+            return state;
+        }
+
+        jumpedElapsed = elapsed;
+        var boundedTickMs = Math.Clamp(tickIntervalMs, 1, (int)MachinePhysics.MaximumStepDuration.TotalMilliseconds);
+        return state with { LastTickAtUtc = utcNow - TimeSpan.FromMilliseconds(boundedTickMs) };
+    }
+
     private async Task AdvanceOrFaultLocked(Worker worker, DateTimeOffset now, CancellationToken ct)
     {
         try
         {
             await AdvanceLocked(worker, now, ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             await FaultLocked(worker, ex);
         }
@@ -277,6 +298,15 @@ public sealed partial class SimulationOrchestrator(
 
         var watch = Stopwatch.StartNew();
         var config = worker.Configuration;
+        var rebased = RebaseClockIfJumped(worker.State, config.Profile.TickIntervalMs, now, out var jumpedElapsed);
+        if (jumpedElapsed is not null)
+        {
+            logger.LogWarning(
+                "Simulation worker {MachineId} detected clock jump of {Elapsed} (exceeding {MaxStep}); rebasing clock to resume cleanly.",
+                worker.Id, jumpedElapsed.Value, MachinePhysics.MaximumStepDuration);
+            worker.State = rebased;
+        }
+
         var context = new SimulationStepContext(worker.State.MachineStatus, ProductionAllowed(config.LineId),
             config.CycleTimeSeconds, config.Thresholds);
         var result = _physics.Step(worker.State, config.Profile, context, now, worker.Random);
@@ -320,9 +350,9 @@ public sealed partial class SimulationOrchestrator(
             var hallId = worker.Configuration.HallId;
             var subscribers = hub.Clients.Groups(TelemetryHub.MachineGroup(hallId, worker.Id), TelemetryHub.HallGroup(hallId));
             await subscribers.SendAsync("ReceiveTelemetry", worker.State, ct);
-            worker.LastLive = DateTimeOffset.UtcNow;
+            worker.LastLive = _time.GetUtcNow();
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger.LogWarning(ex, "Live telemetry delivery failed for {MachineId}", worker.Id);
         }
@@ -503,7 +533,7 @@ public sealed partial class SimulationOrchestrator(
                 {
                     await stateStore.DeleteAsync(machine.Id, ct);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
                     logger.LogDebug(ex, "Redis cleanup delayed");
                 }
@@ -546,7 +576,7 @@ public sealed partial class SimulationOrchestrator(
             {
                 await StartLocked(services, machine, reset: false, ct);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 if (worker is not null)
                 {
@@ -571,7 +601,7 @@ public sealed partial class SimulationOrchestrator(
                     using var scope = scopes.CreateScope();
                     await SaveWorkerLocked(scope.ServiceProvider, worker, ct);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
                     diagnostics.Failure(ex);
                     await FaultLocked(worker, ex);

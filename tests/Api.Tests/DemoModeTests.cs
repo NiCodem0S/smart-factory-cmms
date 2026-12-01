@@ -201,10 +201,28 @@ public sealed class DemoModeTests
         var ownerTeam = Assert.IsType<TeamOverviewDto>(ownerTeamOk.Value);
         Assert.Contains(ownerTeam.Members, m => string.Equals(m.Email, OwnerEmail, StringComparison.OrdinalIgnoreCase));
 
-        // Demo admin cannot create, edit, or reset passwords in TeamController
+        // Demo admin cannot create, rename/suspend, reset passwords, or touch David Martinez / Owner
         Assert.Equal(403, Assert.IsType<ObjectResult>((await demoTeamCtrl.CreateUser(new("Spam User", "spam@evil.com", "StrongPass123!", UserRole.Technician, tech.FactoryHallId))).Result).StatusCode);
         Assert.Equal(403, Assert.IsType<ObjectResult>(await demoTeamCtrl.UpdateUser(tech.Id, new("Hacked Tech", UserRole.Technician, tech.FactoryHallId, false))).StatusCode);
+        Assert.Equal(403, Assert.IsType<ObjectResult>(await demoTeamCtrl.UpdateUser(tech.Id, new("Renamed Tech", UserRole.Technician, tech.FactoryHallId, true))).StatusCode);
         Assert.Equal(403, Assert.IsType<ObjectResult>(await demoTeamCtrl.ResetPassword(tech.Id, new("StrongPass123!"))).StatusCode);
+        Assert.IsType<NotFoundObjectResult>(await demoTeamCtrl.UpdateUser(owner.Id, new(owner.FullName, UserRole.Technician, tech.FactoryHallId, true)));
+
+        // Demo admin CAN change another user's role & hall scope
+        Assert.IsType<OkObjectResult>(await demoTeamCtrl.UpdateUser(tech.Id, new(tech.FullName, UserRole.SuperAdmin, null, true)));
+        Assert.Equal(UserRole.SuperAdmin, (await db.Users.AsNoTracking().SingleAsync(u => u.Id == tech.Id)).Role);
+
+        // Even a promoted secondary SuperAdmin CANNOT demote or modify David Martinez (admin@smartfactory.com)
+        var promotedCtx = new StubUserContext(tech.Id, tech.Email, UserRole.SuperAdmin);
+        var promotedTeamCtrl = new TeamController(db, promotedCtx, new PasswordHasher<User>(), demoMode: demoMode);
+        Assert.Equal(403, Assert.IsType<ObjectResult>(await promotedTeamCtrl.UpdateUser(demoAdmin.Id, new(demoAdmin.FullName, UserRole.Technician, tech.FactoryHallId, true))).StatusCode);
+
+        // Demo admin can switch role back with a hall assignment
+        var hall2 = await db.FactoryHalls.OrderByDescending(h => h.Name).FirstAsync();
+        Assert.IsType<OkObjectResult>(await demoTeamCtrl.UpdateUser(tech.Id, new(tech.FullName, UserRole.HallAdmin, hall2.Id, true)));
+        var updatedTech = await db.Users.AsNoTracking().SingleAsync(u => u.Id == tech.Id);
+        Assert.Equal(UserRole.HallAdmin, updatedTech.Role);
+        Assert.Equal(hall2.Id, updatedTech.FactoryHallId);
 
         // PlanningController blocks shifts CRUD and deleting/editing core seeded products in DemoMode
         var planCtrl = new PlanningController(db, demoCtx, demoMode);
@@ -242,13 +260,37 @@ public sealed class DemoModeTests
             baselineTelemetryCount = await db.TelemetryRead.CountAsync();
             Assert.True(baselineTelemetryCount > 0);
 
-            // Simulate stalled line past 10m grace period + recently halted line within grace period
+            // Simulate stalled line1 (AutoRepairEnabled=true) AND long-stalled line2 (AutoRepairEnabled=false)
             var line1 = await db.ProductionLines.Include(l => l.Machines).SingleAsync(l => l.Name == "EV Battery Pack Assembly");
+            Assert.True(line1.AutoRepairEnabled);
             line1.TransitionStatus(ProductionLinePolicy.Halted, DateTime.UtcNow.AddMinutes(-25));
             foreach (var m in line1.Machines) m.Status = MachineStatus.Offline;
 
             var line2 = await db.ProductionLines.Include(l => l.Machines).SingleAsync(l => l.Name == "Engine Block CNC Machining");
-            line2.TransitionStatus(ProductionLinePolicy.Halted, DateTime.UtcNow.AddMinutes(-2));
+            Assert.False(line2.AutoRepairEnabled);
+            line2.TransitionStatus(ProductionLinePolicy.Halted, DateTime.UtcNow.AddMinutes(-40));
+
+            // Verify MC-12 defaults to Chaos and HP-14 defaults to WearAndTear on seed
+            var mc12 = await db.Machines.Include(m => m.SimulationProfile).SingleAsync(m => m.SerialNumber == "MC12-2022");
+            var hp14 = await db.Machines.Include(m => m.SimulationProfile).SingleAsync(m => m.SerialNumber == "HP14-2024");
+            Assert.Equal(SimulationPreset.Chaos, mc12.SimulationProfile!.Preset);
+            Assert.Equal(SimulationPreset.WearAndTear, hp14.SimulationProfile!.Preset);
+
+            // Mutate MC-12 and HP-14 away from their defaults to verify Soft Reset restores them
+            mc12.SimulationProfile.Preset = SimulationPreset.Stable;
+            hp14.SimulationProfile.Preset = SimulationPreset.Stable;
+
+            // Mutate a baseline demo user's role + active refresh token to verify Soft Reset restores role & revokes token
+            var demoTech = await db.Users.SingleAsync(u => u.Email == "technician@smartfactory.com");
+            demoTech.Role = UserRole.SuperAdmin;
+            demoTech.FactoryHallId = null;
+            db.RefreshTokens.Add(new RefreshToken
+            {
+                Id = Guid.NewGuid(),
+                UserId = demoTech.Id,
+                TokenHash = "elevated-demo-tech-token",
+                ExpiresAt = DateTime.UtcNow.AddDays(1)
+            });
 
             // Mutate system settings & a baseline simulation profile
             var sys = await db.SystemSettings.FirstAsync();
@@ -328,7 +370,7 @@ public sealed class DemoModeTests
             await db.SaveChangesAsync();
         }
 
-        // 1. Auto-Heal (non-forced) heals line1 (>10m halted), leaves line2 (<10m halted) untouched
+        // 1. Auto-Heal (non-forced) heals line1 (>10m halted, AutoRepairEnabled=true), leaves line2 (AutoRepairEnabled=false) untouched even after 40m
         var heal = await maintenance.RunAutoHealAsync(force: false);
         Assert.True(heal.HealedLinesCount >= 1);
 
@@ -339,6 +381,11 @@ public sealed class DemoModeTests
             var line2 = await db.ProductionLines.SingleAsync(l => l.Name == "Engine Block CNC Machining");
             Assert.Equal(ProductionLinePolicy.Running, line1.Status);
             Assert.Equal(ProductionLinePolicy.Halted, line2.Status);
+
+            // Simulate a visitor flipping per-line AutoRepairEnabled flags before Soft Reset
+            line1.AutoRepairEnabled = false;
+            line2.AutoRepairEnabled = true;
+            await db.SaveChangesAsync();
         }
 
         // 2. Soft Reset cleans all visitor extras, restores baseline settings & profiles, preserves baseline telemetry, and heals all lines
@@ -361,22 +408,37 @@ public sealed class DemoModeTests
             Assert.False(await db.FactoryHalls.AnyAsync(h => h.Id == extraHallId));
             Assert.False(await db.WorkOrders.AnyAsync(w => w.Id == extraWoId));
 
-            // Baseline accounts & secret Owner survive intact
+            // Baseline accounts & secret Owner survive intact and modified demo roles are reset + tokens revoked
             Assert.True(await db.Users.AnyAsync(u => u.Email == "admin@smartfactory.com" && u.IsActive));
             Assert.True(await db.Users.AnyAsync(u => u.Email == OwnerEmail && u.IsActive));
+            var hallA = await db.FactoryHalls.SingleAsync(h => h.Name.Contains("Hala Główna A"));
+            var restoredTech = await db.Users.SingleAsync(u => u.Email == "technician@smartfactory.com");
+            Assert.Equal(UserRole.Technician, restoredTech.Role);
+            Assert.Equal(hallA.Id, restoredTech.FactoryHallId);
+            Assert.All(await db.RefreshTokens.Where(t => t.UserId == restoredTech.Id).ToListAsync(), t => Assert.NotNull(t.RevokedAt));
 
-            // Baseline settings & simulation profiles restored
+            // Baseline settings & simulation profiles restored (MC-12 -> Chaos, HP-14 -> WearAndTear, all others -> Stable)
             var sys = await db.SystemSettings.FirstAsync();
             Assert.Equal(DatabaseSeeder.DefaultSiteName, sys.SiteName);
             Assert.Equal(DatabaseSeeder.DefaultRetentionDays, sys.RawTelemetryRetentionDays);
             Assert.True(sys.SimulationAutomationEnabled);
-            Assert.All(await db.SimulationProfiles.ToListAsync(), p => Assert.Equal(SimulationPreset.Stable, p.Preset));
+            var profilesWithMachines = await db.SimulationProfiles.Include(p => p.Machine).ToListAsync();
+            Assert.All(profilesWithMachines, p =>
+            {
+                var expected = DatabaseSeeder.GetDefaultPresetForMachine(p.Machine.SerialNumber);
+                Assert.Equal(expected, p.Preset);
+            });
+            Assert.Equal(SimulationPreset.Chaos, profilesWithMachines.Single(p => p.Machine.SerialNumber == "MC12-2022").Preset);
+            Assert.Equal(SimulationPreset.WearAndTear, profilesWithMachines.Single(p => p.Machine.SerialNumber == "HP14-2024").Preset);
 
             // Baseline telemetry history is 100% preserved
             Assert.Equal(baselineTelemetryCount, await db.TelemetryRead.CountAsync());
 
-            // All baseline lines healed to Running
+            // Baseline per-line AutoRepairEnabled defaults restored & baseline lines booted
+            var line1 = await db.ProductionLines.SingleAsync(l => l.Name == "EV Battery Pack Assembly");
             var line2 = await db.ProductionLines.SingleAsync(l => l.Name == "Engine Block CNC Machining");
+            Assert.True(line1.AutoRepairEnabled);
+            Assert.False(line2.AutoRepairEnabled);
             Assert.Equal(ProductionLinePolicy.Running, line2.Status);
         }
 

@@ -39,6 +39,7 @@ public class ProductionLinesRepository(ApplicationDbContext db, IFactoryHallRepo
                 LastStatusChangedAt = l.LastStatusChangedAt,
                 CurrentProductId = l.CurrentProductId,
                 FactoryHallId = l.FactoryHallId,
+                AutoRepairEnabled = l.AutoRepairEnabled,
                 Machines = l.Machines
                     .Where(m => m.IsActive)
                     .OrderBy(m => m.OrderInLine)

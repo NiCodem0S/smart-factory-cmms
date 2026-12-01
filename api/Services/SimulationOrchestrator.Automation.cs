@@ -33,10 +33,64 @@ public sealed partial class SimulationOrchestrator
         }
     }
 
-    public SimulationAutomationDto AutomationStatus(IReadOnlyCollection<Machine> visibleMachines) => new(
-        AutomationEnabled, visibleMachines.Where(m => m.ProductionLineId.HasValue).Select(m => m.ProductionLineId!.Value).Distinct().Count(IsHealthyLine),
-        visibleMachines.Count(m => m.AutomaticRepairAtUtc.HasValue), _options.AutomaticRepairMinSeconds,
-        _options.AutomaticRepairMaxSeconds, _automationWarning);
+    public SimulationAutomationDto AutomationStatus(
+        IReadOnlyCollection<Machine> visibleMachines,
+        IReadOnlyCollection<ProductionLine>? visibleLines = null)
+    {
+        var lines = visibleLines is not null
+            ? visibleLines
+                .OrderBy(l => l.OrderInHall ?? int.MaxValue)
+                .ThenBy(l => l.Name)
+                .Select(l =>
+                {
+                    var lineMachines = visibleMachines.Where(m => m.ProductionLineId == l.Id).ToArray();
+                    return new SimulationLineAutomationDto(
+                        l.Id,
+                        l.Name,
+                        _lineStatuses.GetValueOrDefault(l.Id) ?? l.Status,
+                        l.FactoryHallId,
+                        l.AutoRepairEnabled,
+                        lineMachines.Count(m => m.AutomaticRepairAtUtc.HasValue),
+                        lineMachines.Count(m => m.Status is MachineStatus.Error or MachineStatus.Maintenance));
+                })
+                .ToArray()
+            : Array.Empty<SimulationLineAutomationDto>();
+
+        return new(
+            AutomationEnabled,
+            visibleMachines.Where(m => m.ProductionLineId.HasValue).Select(m => m.ProductionLineId!.Value).Distinct().Count(IsHealthyLine),
+            visibleMachines.Count(m => m.AutomaticRepairAtUtc.HasValue),
+            _options.AutomaticRepairMinSeconds,
+            _options.AutomaticRepairMaxSeconds,
+            _automationWarning,
+            lines);
+    }
+
+    public Task SetLineAutomationAsync(Guid lineId, SimulationActor actor, bool enabled, CancellationToken ct = default) =>
+        Command(actor, async (services, token) =>
+        {
+            actor.RequireAdmin();
+            var db = services.GetRequiredService<ApplicationDbContext>();
+            var line = await db.ProductionLines.SingleOrDefaultAsync(l => l.Id == lineId, token)
+                ?? throw new SimulationRequestException(404, "Production line not found.");
+            actor.RequireHall(line.FactoryHallId);
+
+            line.AutoRepairEnabled = enabled;
+            if (!enabled)
+            {
+                var queued = await db.Machines
+                    .Where(m => m.ProductionLineId == lineId && m.AutomaticRepairAtUtc != null)
+                    .ToListAsync(token);
+                foreach (var machine in queued)
+                {
+                    machine.AutomaticRepairAtUtc = null;
+                }
+            }
+
+            await db.SaveChangesAsync(token);
+            _automationWarning = null;
+            return enabled;
+        }, ct);
 
     public Task SetAutomationAsync(SimulationActor actor, bool enabled, CancellationToken ct = default) =>
         Command(actor, async (services, token) =>
@@ -91,29 +145,44 @@ public sealed partial class SimulationOrchestrator
                 _automationWarning = "Automatic recovery is waiting for Redis.";
                 return;
             }
+            var lines = await db.ProductionLines.AsNoTracking()
+                .Where(l => db.Machines.Any(m => m.IsActive && m.ProductionLineId == l.Id))
+                .ToListAsync(ct);
+            var autoRepairLineIds = lines.Where(l => l.AutoRepairEnabled).Select(l => l.Id).ToHashSet();
+
             var machines = await Machines(db)
                 .Where(m => m.IsActive && m.TelemetrySource == TelemetrySource.Simulated && m.ProductionLineId.HasValue)
                 .ToListAsync(ct);
-            foreach (var machine in machines.Where(m => m.Status == MachineStatus.Error && !m.AutomaticRepairAtUtc.HasValue))
+            foreach (var machine in machines.Where(m => m.Status == MachineStatus.Error && !m.AutomaticRepairAtUtc.HasValue && autoRepairLineIds.Contains(m.ProductionLineId!.Value)))
             {
                 var seconds = _options.AutomaticRepairMinSeconds + Random.Shared.NextDouble() *
                     (_options.AutomaticRepairMaxSeconds - _options.AutomaticRepairMinSeconds);
                 machine.AutomaticRepairAtUtc = now.AddSeconds(seconds);
             }
-            // A manual repair/stop or external edit may have already resolved the original fault.
-            foreach (var machine in machines.Where(m => m.Status is not (MachineStatus.Error or MachineStatus.Maintenance)))
+            // Clear repair timers for machines that recovered or belong to lines with auto-repair disabled.
+            foreach (var machine in machines.Where(m =>
+                m.Status is not (MachineStatus.Error or MachineStatus.Maintenance) ||
+                !autoRepairLineIds.Contains(m.ProductionLineId!.Value)))
             {
                 machine.AutomaticRepairAtUtc = null;
             }
 
             await db.SaveChangesAsync(ct);
-            foreach (var group in machines.Where(m => m.AutomaticRepairAtUtc <= now).GroupBy(m => m.ProductionLineId!.Value))
+            foreach (var group in machines
+                .Where(m => m.AutomaticRepairAtUtc <= now && autoRepairLineIds.Contains(m.ProductionLineId!.Value))
+                .GroupBy(m => m.ProductionLineId!.Value))
             {
                 await RecoverLineLocked(group.Key, emergency: false, now, ct);
             }
 
-            var lines = await db.ProductionLines.AsNoTracking().Where(l => db.Machines.Any(m => m.IsActive && m.ProductionLineId == l.Id)).ToListAsync(ct);
-            var healthy = lines.Where(l => IsHealthyLine(l.Id)).ToArray();
+            var eligibleLines = lines.Where(l => l.AutoRepairEnabled).ToList();
+            if (eligibleLines.Count == 0)
+            {
+                _automationWarning = null;
+                return;
+            }
+
+            var healthy = eligibleLines.Where(l => IsHealthyLine(l.Id)).ToArray();
             if (healthy.Length > 0)
             {
                 if (!_lastHealthyLine.HasValue || !healthy.Any(l => l.Id == _lastHealthyLine))
@@ -124,8 +193,8 @@ public sealed partial class SimulationOrchestrator
                 _automationWarning = null;
                 return;
             }
-            // Prefer a different line. Repairing the last failed line immediately would hide its fault scenario.
-            var candidates = lines.OrderBy(l => l.Id == _lastHealthyLine)
+            // Prefer a different eligible line. Repairing the last failed line immediately would hide its fault scenario.
+            var candidates = eligibleLines.OrderBy(l => l.Id == _lastHealthyLine)
                 .ThenBy(l => machines.Count(m => m.ProductionLineId == l.Id && m.Status is MachineStatus.Error or MachineStatus.Warning))
                 .ThenBy(l => machines.Count(m => m.ProductionLineId == l.Id && !IsRunning(m.Id)))
                 .ThenBy(l => l.LastStatusChangedAt).ToArray();

@@ -1,6 +1,12 @@
 import type { MachineStatus } from './machine'
 
 export type SimulationPreset = 'Stable' | 'WearAndTear' | 'Chaos' | 'Custom'
+export type FactorySimulationPreset = 'DemoDefault' | 'AllStable' | 'AgingFleet' | 'PlantChaos'
+export interface FactorySimulationPresetResult {
+  preset: FactorySimulationPreset
+  updatedMachines: number
+  updatedLines: number
+}
 export type SimulationScenario = 'Normal' | 'TemperatureWarning' | 'Overheating' | 'ExcessVibration' | 'Failure'
 export interface SimulationParameters {
   tickIntervalMs: number
@@ -61,6 +67,15 @@ export interface SimulationMachine {
   automationEnabled: boolean
   automaticRepairAtUtc: string | null
 }
+export interface SimulationLineAutomation {
+  lineId: string
+  name: string
+  status: string
+  factoryHallId: string
+  autoRepairEnabled: boolean
+  pendingRepairs: number
+  faultedMachines: number
+}
 export interface SimulationAutomation {
   enabled: boolean
   healthyLinesInView: number
@@ -68,6 +83,7 @@ export interface SimulationAutomation {
   repairMinSeconds: number
   repairMaxSeconds: number
   warning: string | null
+  lines: SimulationLineAutomation[]
 }
 export interface SimulationList {
   redisAvailable: boolean

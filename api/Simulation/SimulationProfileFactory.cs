@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using SmartFactoryCMMS.Api.Helpers.Enums;
 using SmartFactoryCMMS.Api.Models;
 
 namespace SmartFactoryCMMS.Api.Simulation;
@@ -17,6 +18,53 @@ public static class SimulationProfileFactory
         properties["BaseVib"] = profile.BaseVibration;
         properties["NormPower"] = profile.NormalPowerKw;
         machine.StaticProperties = properties.ToJsonString();
+    }
+
+    public static SimulationProfile CreateForPreset(Machine machine, int tickIntervalMs, SimulationPreset preset)
+    {
+        var profile = CreateStable(machine, tickIntervalMs);
+        if (preset == SimulationPreset.Stable)
+        {
+            return profile;
+        }
+
+        var presetParams = SimulationPresets.Create(preset, profile);
+        CopyParameters(profile, presetParams);
+        profile.Preset = preset;
+        return profile;
+    }
+
+    public static void ApplyPresetDefaults(SimulationProfile target, SimulationProfile defaults)
+    {
+        target.Preset = defaults.Preset;
+        CopyParameters(target, defaults);
+    }
+
+    public static void ApplyPresetParameters(SimulationProfile target, SimulationParameters source, SimulationPreset preset)
+    {
+        target.Preset = preset;
+        CopyParameters(target, source);
+    }
+
+    private static void CopyParameters(SimulationParameters target, SimulationParameters source)
+    {
+        target.TickIntervalMs = source.TickIntervalMs;
+        target.AmbientTemperature = source.AmbientTemperature;
+        target.NormalTemperature = source.NormalTemperature;
+        target.TemperatureNoiseAmplitude = source.TemperatureNoiseAmplitude;
+        target.TemperatureResponsePerSecond = source.TemperatureResponsePerSecond;
+        target.OverheatingDegreesPerSecond = source.OverheatingDegreesPerSecond;
+        target.CoolingDegreesPerSecond = source.CoolingDegreesPerSecond;
+        target.BaseVibration = source.BaseVibration;
+        target.VibrationNoiseAmplitude = source.VibrationNoiseAmplitude;
+        target.ExcessVibrationAmplitude = source.ExcessVibrationAmplitude;
+        target.NormalPowerKw = source.NormalPowerKw;
+        target.PowerNoiseAmplitudeKw = source.PowerNoiseAmplitudeKw;
+        target.IdlePowerKw = source.IdlePowerKw;
+        target.OverheatingProbabilityPerHour = source.OverheatingProbabilityPerHour;
+        target.ExcessVibrationProbabilityPerHour = source.ExcessVibrationProbabilityPerHour;
+        target.FailureProbabilityPerHour = source.FailureProbabilityPerHour;
+        target.WearPerHour = source.WearPerHour;
     }
 
     /// Preserves valid legacy baselines; invalid/missing values use Stable defaults.

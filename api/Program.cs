@@ -414,6 +414,7 @@ using (var scope = app.Services.CreateScope())
         var demoOpts = services.GetRequiredService<Microsoft.Extensions.Options.IOptions<SmartFactoryCMMS.Api.Configuration.DemoModeOptions>>().Value;
         DatabaseSeeder.SeedOwnerAccount(context, demoOpts);
         SimulationProfileSeeder.Seed(context);
+        SimulationProfileSeeder.ApplyBaselineDefaults(context);
     }
     catch (Exception ex)
     {

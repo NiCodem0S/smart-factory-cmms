@@ -23,6 +23,8 @@ namespace SmartFactoryCMMS.Api.Models
         public Guid FactoryHallId { get; set; }
         public FactoryHall FactoryHall { get; set; } = null!;
 
+        public bool AutoRepairEnabled { get; set; } = true;
+
         public ICollection<Machine> Machines { get; set; } = new List<Machine>();
 
         /// Updates operational status and stamps LastStatusChangedAt only on actual state transitions,

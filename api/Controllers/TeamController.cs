@@ -281,17 +281,33 @@ public sealed class TeamController(
         CancellationToken ct = default)
     {
         if (!HasAdminAccess()) return Forbid();
-        if (Demo.IsRestricted(currentUser))
-        {
-            return StatusCode(StatusCodes.Status403Forbidden, new
-            {
-                message = "User access management is locked in public demo mode."
-            });
-        }
         if (!ModelState.IsValid) return ValidationProblem(ModelState);
 
         var target = await db.Users.SingleOrDefaultAsync(u => u.Id == id, ct);
-        if (target is null) return NotFound(new { message = "User not found." });
+        if (target is null || Demo.ShouldHideUser(target.Email, currentUser))
+        {
+            return NotFound(new { message = "User not found." });
+        }
+
+        if (Demo.IsRestricted(currentUser))
+        {
+            if (string.Equals(target.Email, DatabaseSeeder.PrimaryDemoAdminEmail, StringComparison.OrdinalIgnoreCase))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    message = "Modifying the primary demo SuperAdmin account (David Martinez) is locked in public demo mode."
+                });
+            }
+
+            if (!string.Equals(request.FullName.Trim(), target.FullName, StringComparison.Ordinal) ||
+                request.IsActive != target.IsActive)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    message = "Renaming or suspending accounts is locked in public demo mode; only role and hall scope changes are allowed."
+                });
+            }
+        }
 
         // Anti-lockout: prevent self-deactivation or self-demotion
         if (target.Id == currentUser.UserId && (!request.IsActive || request.Role != target.Role))
@@ -397,7 +413,10 @@ public sealed class TeamController(
         }
 
         var target = await db.Users.SingleOrDefaultAsync(u => u.Id == id, ct);
-        if (target is null) return NotFound(new { message = "User not found." });
+        if (target is null || Demo.ShouldHideUser(target.Email, currentUser))
+        {
+            return NotFound(new { message = "User not found." });
+        }
 
         if (!currentUser.IsSuperAdmin)
         {

@@ -14,10 +14,11 @@ namespace SmartFactoryCMMS.Api.Data
         public const decimal DefaultPeakPowerLimitMw = 2.5m;
         public const int DefaultRetentionDays = 30;
         public const string DemoSeedPassword = "TestPassword123!";
+        public const string PrimaryDemoAdminEmail = "admin@smartfactory.com";
 
         public static readonly IReadOnlySet<string> BaselineDemoEmails = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "admin@smartfactory.com",
+            PrimaryDemoAdminEmail,
             "kierownik.hala1@smartfactory.com",
             "kierownik.hala2@smartfactory.com",
             "technician@smartfactory.com",
@@ -50,6 +51,26 @@ namespace SmartFactoryCMMS.Api.Data
             "Engine Block CNC Machining",
             "Chassis Frame Welding & Coating"
         };
+
+        public static readonly IReadOnlySet<string> BaselineAutoRepairDisabledLines = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Engine Block CNC Machining"
+        };
+
+        public static readonly IReadOnlyDictionary<string, SimulationPreset> BaselineMachineDefaultPresets =
+            new Dictionary<string, SimulationPreset>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["MC12-2022"] = SimulationPreset.Chaos,       // 5-Axis CNC Milling Center MC-12
+                ["HP14-2024"] = SimulationPreset.WearAndTear, // Hydraulic Core Press HP-14
+            };
+
+        public static SimulationPreset GetDefaultPresetForMachine(string? serialNumber) =>
+            !string.IsNullOrWhiteSpace(serialNumber) && BaselineMachineDefaultPresets.TryGetValue(serialNumber, out var preset)
+                ? preset
+                : SimulationPreset.Stable;
+
+        public static bool GetDefaultAutoRepairForLine(string? lineName) =>
+            string.IsNullOrWhiteSpace(lineName) || !BaselineAutoRepairDisabledLines.Contains(lineName);
 
         public static readonly IReadOnlySet<string> BaselineMachineSerials = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -112,9 +133,10 @@ namespace SmartFactoryCMMS.Api.Data
             context.SaveChanges();
         }
 
-        public static void EnsureDemoAccounts(ApplicationDbContext context, FactoryHall hall1, FactoryHall hall2)
+        public static IReadOnlyList<Guid> EnsureDemoAccounts(ApplicationDbContext context, FactoryHall hall1, FactoryHall hall2)
         {
             var passwordHasher = new PasswordHasher<User>();
+            var accessChangedUserIds = new List<Guid>();
 
             void UpsertDemoUser(string email, string fullName, UserRole role, Guid? hallId)
             {
@@ -134,6 +156,10 @@ namespace SmartFactoryCMMS.Api.Data
                 }
                 else
                 {
+                    if (existing.Role != role || existing.FactoryHallId != hallId || !existing.IsActive)
+                    {
+                        accessChangedUserIds.Add(existing.Id);
+                    }
                     existing.FullName = fullName;
                     existing.Role = role;
                     existing.FactoryHallId = hallId;
@@ -142,12 +168,13 @@ namespace SmartFactoryCMMS.Api.Data
                 }
             }
 
-            UpsertDemoUser("admin@smartfactory.com", "David Martinez", UserRole.SuperAdmin, null);
+            UpsertDemoUser(PrimaryDemoAdminEmail, "David Martinez", UserRole.SuperAdmin, null);
             UpsertDemoUser("kierownik.hala1@smartfactory.com", "Marek Mickiewicz", UserRole.HallAdmin, hall1.Id);
             UpsertDemoUser("kierownik.hala2@smartfactory.com", "Piotr Nowak", UserRole.HallAdmin, hall2.Id);
             UpsertDemoUser("technician@smartfactory.com", "Anna Smith", UserRole.Technician, hall1.Id);
             UpsertDemoUser("technician.hala2@smartfactory.com", "Tomasz Wiśniewski", UserRole.Technician, hall2.Id);
             context.SaveChanges();
+            return accessChangedUserIds;
         }
 
         public static void Seed(ApplicationDbContext context)
@@ -252,6 +279,7 @@ namespace SmartFactoryCMMS.Api.Data
                 Status = "Warning",
                 CurrentProductId = productEngine.Id,
                 FactoryHallId = hall2.Id,
+                AutoRepairEnabled = false,
                 LastStatusChangedAt = DateTime.UtcNow.AddHours(-18).AddMinutes(-30)
             };
 

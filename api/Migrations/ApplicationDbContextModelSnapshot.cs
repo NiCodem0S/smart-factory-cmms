@@ -262,6 +262,9 @@ namespace SmartFactoryCMMS.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<bool>("AutoRepairEnabled")
+                        .HasColumnType("bit");
+
                     b.Property<Guid?>("CurrentProductId")
                         .HasColumnType("uniqueidentifier");
 
@@ -281,7 +284,8 @@ namespace SmartFactoryCMMS.Api.Migrations
 
                     b.Property<string>("Status")
                         .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
 
                     b.HasKey("Id");
 

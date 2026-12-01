@@ -47,6 +47,20 @@ public sealed class DemoMaintenanceService
         _hubConnections = hubConnections;
     }
 
+    public async Task BootStartupLinesAsync(CancellationToken ct = default)
+    {
+        if (_orchestrator is null) return;
+        await _maintenanceLock.WaitAsync(ct);
+        try
+        {
+            await _orchestrator.BootIdleBaselineLinesAsync(ct);
+        }
+        finally
+        {
+            _maintenanceLock.Release();
+        }
+    }
+
     public async Task<DemoAutoHealResultDto> RunAutoHealAsync(bool force = false, CancellationToken ct = default)
     {
         await _maintenanceLock.WaitAsync(ct);
@@ -153,9 +167,33 @@ public sealed class DemoMaintenanceService
             }
             await db.SaveChangesAsync(ct);
 
-            // 3. Re-ensure the 5 demo accounts and hidden Owner account, then purge extra visitor accounts
-            DatabaseSeeder.EnsureDemoAccounts(db, hall1, hall2);
+            // 3. Re-ensure the 5 demo accounts (restoring baseline roles, halls, names, active state) and hidden Owner account, then purge extra visitor accounts
+            var resetDemoUserIds = DatabaseSeeder.EnsureDemoAccounts(db, hall1, hall2);
             DatabaseSeeder.SeedOwnerAccount(db, _demoMode.Options);
+
+            if (resetDemoUserIds.Count > 0)
+            {
+                var staleDemoTokens = await db.RefreshTokens
+                    .Where(t => resetDemoUserIds.Contains(t.UserId) && t.RevokedAt == null)
+                    .ToListAsync(ct);
+                foreach (var token in staleDemoTokens)
+                {
+                    token.RevokedAt = nowUtc;
+                }
+                if (staleDemoTokens.Count > 0)
+                {
+                    await db.SaveChangesAsync(ct);
+                }
+
+                foreach (var uid in resetDemoUserIds)
+                {
+                    if (_securityStamp is not null)
+                    {
+                        await _securityStamp.RevokeUserTokensAsync(uid, ct);
+                    }
+                    _hubConnections?.DisconnectUser(uid);
+                }
+            }
 
             var allUsers = await db.Users.ToListAsync(ct);
             var extraUsers = allUsers
@@ -271,6 +309,8 @@ public sealed class DemoMaintenanceService
                 {
                     line.CurrentProductId = prodId;
                 }
+
+                line.AutoRepairEnabled = DatabaseSeeder.GetDefaultAutoRepairForLine(line.Name);
             }
             await db.SaveChangesAsync(ct);
 
@@ -311,7 +351,7 @@ public sealed class DemoMaintenanceService
                 await db.SaveChangesAsync(ct);
             }
 
-            // 9. Restore baseline machines' IsActive flag and reset baseline SimulationProfiles to Stable defaults
+            // 9. Restore baseline machines' IsActive flag and reset baseline SimulationProfiles to their baseline presets
             var baselineMachines = (await db.Machines
                 .Include(m => m.SimulationProfile)
                 .Where(m => m.SerialNumber != null)
@@ -325,32 +365,15 @@ public sealed class DemoMaintenanceService
                 machine.IsActive = true;
                 if (machine.TelemetrySource != TelemetrySource.Simulated) continue;
 
-                var defaults = SimulationProfileFactory.CreateStable(machine, tickMs);
+                var preset = DatabaseSeeder.GetDefaultPresetForMachine(machine.SerialNumber);
+                var defaults = SimulationProfileFactory.CreateForPreset(machine, tickMs, preset);
                 if (machine.SimulationProfile is null)
                 {
                     machine.SimulationProfile = defaults;
                 }
                 else
                 {
-                    var p = machine.SimulationProfile;
-                    p.Preset = SimulationPreset.Stable;
-                    p.TickIntervalMs = defaults.TickIntervalMs;
-                    p.AmbientTemperature = defaults.AmbientTemperature;
-                    p.NormalTemperature = defaults.NormalTemperature;
-                    p.TemperatureNoiseAmplitude = defaults.TemperatureNoiseAmplitude;
-                    p.TemperatureResponsePerSecond = defaults.TemperatureResponsePerSecond;
-                    p.OverheatingDegreesPerSecond = defaults.OverheatingDegreesPerSecond;
-                    p.CoolingDegreesPerSecond = defaults.CoolingDegreesPerSecond;
-                    p.BaseVibration = defaults.BaseVibration;
-                    p.VibrationNoiseAmplitude = defaults.VibrationNoiseAmplitude;
-                    p.ExcessVibrationAmplitude = defaults.ExcessVibrationAmplitude;
-                    p.NormalPowerKw = defaults.NormalPowerKw;
-                    p.PowerNoiseAmplitudeKw = defaults.PowerNoiseAmplitudeKw;
-                    p.IdlePowerKw = defaults.IdlePowerKw;
-                    p.OverheatingProbabilityPerHour = defaults.OverheatingProbabilityPerHour;
-                    p.ExcessVibrationProbabilityPerHour = defaults.ExcessVibrationProbabilityPerHour;
-                    p.FailureProbabilityPerHour = defaults.FailureProbabilityPerHour;
-                    p.WearPerHour = defaults.WearPerHour;
+                    SimulationProfileFactory.ApplyPresetDefaults(machine.SimulationProfile, defaults);
                 }
                 SimulationProfileFactory.SynchronizeNominalProperties(machine);
                 resetProfiles++;
@@ -439,7 +462,7 @@ public sealed class DemoMaintenanceService
                 var haltedFor = line.LastStatusChangedAt.HasValue
                     ? nowUtc - DateTime.SpecifyKind(line.LastStatusChangedAt.Value, DateTimeKind.Utc)
                     : grace;
-                if (line.Status != ProductionLinePolicy.Halted || (!force && haltedFor < grace)) continue;
+                if (line.Status != ProductionLinePolicy.Halted || (!force && (!line.AutoRepairEnabled || haltedFor < grace))) continue;
 
                 foreach (var machine in line.Machines.Where(m => m.IsActive && m.Status != MachineStatus.Running))
                 {

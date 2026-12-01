@@ -66,20 +66,20 @@ public sealed class TelemetryPersister(
         {
             while (!stoppingToken.IsCancellationRequested)
             {
-                if (batch.Count == 0)
-                {
-                    var pulled = await streamQueue!.ReadBatchAsync(options.Value.HistoryBatchSize, stoppingToken);
-                    if (pulled.Samples.Count == 0)
-                    {
-                        await Task.Delay(250, stoppingToken);
-                        continue;
-                    }
-                    batch.AddRange(pulled.Samples);
-                    pendingEntryIds = pulled.StreamEntryIds;
-                }
-
                 try
                 {
+                    if (batch.Count == 0)
+                    {
+                        var pulled = await streamQueue!.ReadBatchAsync(options.Value.HistoryBatchSize, stoppingToken);
+                        if (pulled.Samples.Count == 0)
+                        {
+                            await Task.Delay(250, stoppingToken);
+                            continue;
+                        }
+                        batch.AddRange(pulled.Samples);
+                        pendingEntryIds = pulled.StreamEntryIds;
+                    }
+
                     await Save(batch, stoppingToken);
                     if (pendingEntryIds.Count > 0)
                     {
@@ -87,7 +87,7 @@ public sealed class TelemetryPersister(
                         pendingEntryIds = Array.Empty<string>();
                     }
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
                 {
                     diagnostics.Failure(ex, history: true);
                     logger.LogError(ex, "History persistence failed; retaining current Redis Stream batch for retry");
@@ -118,7 +118,7 @@ public sealed class TelemetryPersister(
                     {
                         await Save(batch, stoppingToken);
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
                     {
                         diagnostics.Failure(ex, history: true);
                         logger.LogError(ex, "History persistence failed; retaining the current batch for retry");

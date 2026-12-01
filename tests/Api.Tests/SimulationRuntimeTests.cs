@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using SmartFactoryCMMS.Api.Configuration;
 using SmartFactoryCMMS.Api.Data;
@@ -7,6 +8,7 @@ using SmartFactoryCMMS.Api.DTOs;
 using SmartFactoryCMMS.Api.Helpers.Enums;
 using SmartFactoryCMMS.Api.Models;
 using SmartFactoryCMMS.Api.Services;
+using SmartFactoryCMMS.Api.Services.Abstract;
 using SmartFactoryCMMS.Api.Simulation;
 using Xunit;
 
@@ -46,7 +48,7 @@ public sealed class SimulationRuntimeTests
         public Guid First { get; } = Guid.NewGuid();
         public Guid Second { get; } = Guid.NewGuid();
         public SimulationActor Admin => new(UserRole.HallAdmin, Hall, true);
-        public Fixture(bool automation = false)
+        public Fixture(bool automation = false, TimeProvider? timeProvider = null)
         {
             var collection = new ServiceCollection();
             var database = Guid.NewGuid().ToString();
@@ -56,12 +58,13 @@ public sealed class SimulationRuntimeTests
             collection.AddSingleton<ISimulationStateStore>(Redis);
             collection.AddSingleton(Faults);
             collection.AddSingleton<SimulationDiagnostics>(); collection.AddSingleton<TelemetryChannel>();
+            if (timeProvider is not null) collection.AddSingleton(timeProvider);
             collection.AddScoped<ISimulationCheckpointStore, Checkpoints>(); collection.AddSingleton<SimulationOrchestrator>();
             Services = collection.BuildServiceProvider();
         }
-        public static async Task<Fixture> Create(bool hosted = true, bool automation = false)
+        public static async Task<Fixture> Create(bool hosted = true, bool automation = false, TimeProvider? timeProvider = null)
         {
-            var f = new Fixture(automation);
+            var f = new Fixture(automation, timeProvider);
             await f.Db(async db => {
                 db.FactoryHalls.Add(new FactoryHall { Id = f.Hall, Name = "Runtime test hall" });
                 db.ProductionLines.Add(new ProductionLine { Id = f.Line, FactoryHallId = f.Hall, Name = "Line", Status = "Halted" });
@@ -529,5 +532,261 @@ public sealed class SimulationRuntimeTests
         Assert.Equal("Halted", await f.Query(db => db.ProductionLines.Select(l => l.Status).SingleAsync()));
         await Until(() => f.Redis.States[f.First].TickNumber > 2);
         Assert.Equal(0, f.Redis.States[f.First].TotalProduced);
+    }
+
+    [Fact]
+    public async Task CompletingMaintenanceRepairResolvesSeededActiveIncidents()
+    {
+        await using var f = await Fixture.Create();
+        await f.Db(async db => {
+            var m = await db.Machines.SingleAsync(x => x.Id == f.First);
+            m.Status = MachineStatus.Error;
+            db.Incidents.Add(new Incident
+            {
+                MachineId = f.First,
+                TriggeredAt = DateTime.UtcNow.AddMinutes(-35),
+                Severity = "Critical",
+                Status = "Active",
+                Message = "Critical Fault on Robotic Spot Welder SW-22: Overload protection trip detected."
+            });
+            await db.SaveChangesAsync();
+        });
+
+        await f.Runtime.MaintenanceAsync(f.First, f.Admin, complete: false);
+        await f.Runtime.MaintenanceAsync(f.First, f.Admin, complete: true);
+
+        Assert.Equal("Resolved", await f.Query(db => db.Incidents.Where(i => i.MachineId == f.First).Select(i => i.Status).SingleAsync()));
+    }
+
+    [Fact]
+    public async Task LineAutomationDisablesAutoRepairForThatLineWhileOtherLinesRecover()
+    {
+        await using var f = await Fixture.Create(automation: true);
+        var manualLineId = Guid.NewGuid();
+        var manualMachineId = Guid.NewGuid();
+        await f.Db(async db =>
+        {
+            db.ProductionLines.Add(new ProductionLine
+            {
+                Id = manualLineId,
+                FactoryHallId = f.Hall,
+                Name = "Manual Repair Line",
+                Status = ProductionLinePolicy.Halted,
+                AutoRepairEnabled = false
+            });
+            db.Machines.Add(new Machine
+            {
+                Id = manualMachineId,
+                Name = "Chaos Mill",
+                Category = "Milling",
+                FactoryHallId = f.Hall,
+                ProductionLineId = manualLineId,
+                CycleTimeSeconds = .1
+            });
+            await db.SaveChangesAsync();
+            var profile = await db.SimulationProfiles.SingleAsync(p => p.MachineId == manualMachineId);
+            profile.OverheatingProbabilityPerHour = 0;
+            profile.ExcessVibrationProbabilityPerHour = 0;
+            profile.FailureProbabilityPerHour = 0;
+            await db.SaveChangesAsync();
+        });
+
+        await f.Runtime.StartAsync(manualMachineId, f.Admin, true);
+        await f.Runtime.SetLineAsync(manualLineId, f.Admin, true);
+        await f.Runtime.TriggerScenarioAsync(manualMachineId, f.Admin, SimulationScenario.Failure);
+
+        var now = DateTimeOffset.UtcNow;
+        await f.Runtime.RunAutomationAsync(now);
+        await f.Runtime.RunAutomationAsync(now.AddSeconds(300));
+
+        // Manual-repair line stays faulted & halted; auto-repair line recovers to Running
+        var manualMachine = await f.Query(db => db.Machines.SingleAsync(m => m.Id == manualMachineId));
+        Assert.Equal(MachineStatus.Error, manualMachine.Status);
+        Assert.Null(manualMachine.AutomaticRepairAtUtc);
+        Assert.Equal(ProductionLinePolicy.Halted, await f.Query(db => db.ProductionLines.Where(l => l.Id == manualLineId).Select(l => l.Status).SingleAsync()));
+        Assert.Equal(ProductionLinePolicy.Running, await f.Query(db => db.ProductionLines.Where(l => l.Id == f.Line).Select(l => l.Status).SingleAsync()));
+
+        // Role enforcement on SetLineAutomationAsync (403 for Technician, 404 anti-enumeration for cross-hall HallAdmin)
+        await StatusError(403, () => f.Runtime.SetLineAutomationAsync(manualLineId, new(UserRole.Technician, f.Hall, true), true));
+        await StatusError(404, () => f.Runtime.SetLineAutomationAsync(manualLineId, new(UserRole.HallAdmin, Guid.NewGuid(), true), true));
+
+        // Enabling auto-repair on the line allows automatic recovery on subsequent runs
+        await f.Runtime.SetLineAutomationAsync(manualLineId, f.Admin, true);
+        await f.Runtime.RunAutomationAsync(now.AddSeconds(301));
+        Assert.NotNull(await f.Query(db => db.Machines.Where(m => m.Id == manualMachineId).Select(m => m.AutomaticRepairAtUtc).SingleAsync()));
+        await f.Runtime.RunAutomationAsync(now.AddSeconds(600));
+        Assert.Equal(ProductionLinePolicy.Running, await f.Query(db => db.ProductionLines.Where(l => l.Id == manualLineId).Select(l => l.Status).SingleAsync()));
+    }
+
+    [Fact]
+    public async Task FactoryPresetsUpdateProfilesLineAutoRepairAndRespectHallScope()
+    {
+        await using var f = await Fixture.Create();
+        var otherHallId = Guid.NewGuid();
+        var l2Id = Guid.NewGuid();
+        var mc12Id = Guid.NewGuid();
+        var hp14Id = Guid.NewGuid();
+
+        await f.Db(async db =>
+        {
+            db.FactoryHalls.Add(new FactoryHall { Id = otherHallId, Name = "Hall B" });
+            db.ProductionLines.Add(new ProductionLine
+            {
+                Id = l2Id,
+                FactoryHallId = otherHallId,
+                Name = "Engine Block CNC Machining",
+                Status = ProductionLinePolicy.Halted,
+                AutoRepairEnabled = true
+            });
+            db.Machines.AddRange(
+                new Machine { Id = mc12Id, Name = "5-Axis CNC Milling Center MC-12", Category = "Milling", SerialNumber = "MC12-2022", FactoryHallId = otherHallId, ProductionLineId = l2Id },
+                new Machine { Id = hp14Id, Name = "Hydraulic Core Press HP-14", Category = "Pressing", SerialNumber = "HP14-2024", FactoryHallId = otherHallId, ProductionLineId = l2Id });
+            await db.SaveChangesAsync();
+        });
+
+        var superAdmin = new SimulationActor(UserRole.SuperAdmin, null, true);
+
+        // 1. HallAdmin can only apply to own hall; requesting another hall returns 404
+        await StatusError(404, () => f.Runtime.ApplyFactoryPresetAsync(f.Admin, FactorySimulationPreset.PlantChaos, otherHallId));
+        var hallResult = await f.Runtime.ApplyFactoryPresetAsync(f.Admin, FactorySimulationPreset.AgingFleet, null);
+        Assert.Equal(2, hallResult.UpdatedMachines);
+        Assert.Equal(SimulationPreset.WearAndTear, await f.Query(db => db.SimulationProfiles.Where(p => p.MachineId == f.First).Select(p => p.Preset).SingleAsync()));
+        // Machines in otherHall were untouched by HallAdmin
+        Assert.Equal(SimulationPreset.Chaos, await f.Query(db => db.SimulationProfiles.Where(p => p.MachineId == mc12Id).Select(p => p.Preset).SingleAsync()));
+
+        // 2. SuperAdmin applying PlantChaos updates all 4 machines across both halls
+        var chaosResult = await f.Runtime.ApplyFactoryPresetAsync(superAdmin, FactorySimulationPreset.PlantChaos, null);
+        Assert.Equal(4, chaosResult.UpdatedMachines);
+        Assert.All(await f.Query(db => db.SimulationProfiles.ToListAsync()), p => Assert.Equal(SimulationPreset.Chaos, p.Preset));
+
+        // 3. SuperAdmin applying DemoDefault restores MC-12 -> Chaos, HP-14 -> WearAndTear, others -> Stable, and L2 AutoRepair -> false
+        var demoResult = await f.Runtime.ApplyFactoryPresetAsync(superAdmin, FactorySimulationPreset.DemoDefault, null);
+        Assert.Equal(4, demoResult.UpdatedMachines);
+        Assert.Equal(1, demoResult.UpdatedLines);
+        Assert.Equal(SimulationPreset.Stable, await f.Query(db => db.SimulationProfiles.Where(p => p.MachineId == f.First).Select(p => p.Preset).SingleAsync()));
+        Assert.Equal(SimulationPreset.Chaos, await f.Query(db => db.SimulationProfiles.Where(p => p.MachineId == mc12Id).Select(p => p.Preset).SingleAsync()));
+        Assert.Equal(SimulationPreset.WearAndTear, await f.Query(db => db.SimulationProfiles.Where(p => p.MachineId == hp14Id).Select(p => p.Preset).SingleAsync()));
+        Assert.False(await f.Query(db => db.ProductionLines.Where(l => l.Id == l2Id).Select(l => l.AutoRepairEnabled).SingleAsync()));
+
+        // 4. SuperAdmin applying AllStable sets all machines Stable and turns AutoRepair ON for L2
+        var stableResult = await f.Runtime.ApplyFactoryPresetAsync(superAdmin, FactorySimulationPreset.AllStable, null);
+        Assert.Equal(4, stableResult.UpdatedMachines);
+        Assert.Equal(1, stableResult.UpdatedLines);
+        Assert.All(await f.Query(db => db.SimulationProfiles.ToListAsync()), p => Assert.Equal(SimulationPreset.Stable, p.Preset));
+        Assert.True(await f.Query(db => db.ProductionLines.Where(l => l.Id == l2Id).Select(l => l.AutoRepairEnabled).SingleAsync()));
+
+        // 5. Technician is blocked with 403
+        await StatusError(403, () => f.Runtime.ApplyFactoryPresetAsync(new(UserRole.Technician, f.Hall, true), FactorySimulationPreset.AllStable, null));
+    }
+
+    private sealed class JumpClock : TimeProvider
+    {
+        public TimeSpan Offset;
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow + Offset;
+    }
+
+    private sealed class FlakyStreamQueue(TelemetryRead sampleToDeliver) : ITelemetryHistoryQueue
+    {
+        private int _reads;
+        public int ReadAttempts => Volatile.Read(ref _reads);
+        public int AcknowledgeCount { get; private set; }
+
+        public ValueTask EnqueueAsync(TelemetryRead sample, CancellationToken ct = default) => ValueTask.CompletedTask;
+
+        public Task<QueuedTelemetryBatch> ReadBatchAsync(int maxCount, CancellationToken ct = default)
+        {
+            var attempt = Interlocked.Increment(ref _reads);
+            if (attempt == 1)
+            {
+                throw new TaskCanceledException("Simulated Redis socket disconnect after OS sleep");
+            }
+            if (attempt == 2)
+            {
+                return Task.FromResult(new QueuedTelemetryBatch(
+                    [sampleToDeliver],
+                    ["1700000000000-0"],
+                    FromRedisStream: true));
+            }
+            return Task.FromResult(new QueuedTelemetryBatch(
+                Array.Empty<TelemetryRead>(),
+                Array.Empty<string>(),
+                FromRedisStream: true));
+        }
+
+        public Task AcknowledgeAsync(IReadOnlyList<string> streamEntryIds, CancellationToken ct = default)
+        {
+            AcknowledgeCount += streamEntryIds.Count;
+            return Task.CompletedTask;
+        }
+
+        public Task<long> GetApproximateLengthAsync(CancellationToken ct = default) => Task.FromResult(0L);
+    }
+
+    [Fact]
+    public async Task ClockJumpBeyondMaximumStepRebasesWorkerInsteadOfFaulting()
+    {
+        var clock = new JumpClock();
+        await using var f = await Fixture.Create(timeProvider: clock);
+        await f.Runtime.StartAsync(f.First, f.Admin, true);
+        await Until(() => f.Redis.States.TryGetValue(f.First, out var s) && s.TickNumber >= 2);
+
+        var beforeJump = f.Redis.States[f.First];
+
+        // Pure helper contract: normal step is untouched, >5m jump rebases to one tick before now
+        var untouched = SimulationOrchestrator.RebaseClockIfJumped(beforeJump, 100, beforeJump.LastTickAtUtc.AddSeconds(10), out var normalJump);
+        Assert.Null(normalJump);
+        Assert.Equal(beforeJump.LastTickAtUtc, untouched.LastTickAtUtc);
+
+        var jumpedAt = beforeJump.LastTickAtUtc.AddHours(3);
+        var rebased = SimulationOrchestrator.RebaseClockIfJumped(beforeJump, 100, jumpedAt, out var sleepJump);
+        Assert.Equal(TimeSpan.FromHours(3), sleepJump);
+        Assert.Equal(jumpedAt - TimeSpan.FromMilliseconds(100), rebased.LastTickAtUtc);
+
+        // Live worker survives a 3-hour OS sleep without faulting and keeps advancing
+        clock.Offset = TimeSpan.FromHours(3);
+        await Until(() => f.Redis.States[f.First].TickNumber >= beforeJump.TickNumber + 3);
+
+        var inspection = f.Runtime.Inspect(f.First, true);
+        Assert.True(f.Runtime.IsRunning(f.First));
+        Assert.Equal("Running", inspection.Status);
+        Assert.Null(inspection.Error);
+        Assert.True(f.Redis.States[f.First].LastTickAtUtc >= beforeJump.LastTickAtUtc.AddHours(2.5));
+    }
+
+    [Fact]
+    public async Task TelemetryPersisterSurvivesNonShutdownTaskCanceledExceptionFromStreamQueue()
+    {
+        await using var f = await Fixture.Create(hosted: false);
+        var sample = new TelemetryRead
+        {
+            Id = Guid.NewGuid(),
+            MachineId = f.First,
+            Timestamp = DateTime.UtcNow,
+            Temperature = 58.2m,
+            Vibration = 1.1m,
+            PowerLoadKw = 14.5m
+        };
+        var flakyQueue = new FlakyStreamQueue(sample);
+        var diagnostics = f.Services.GetRequiredService<SimulationDiagnostics>();
+        var persister = new TelemetryPersister(
+            f.Services.GetRequiredService<TelemetryChannel>(),
+            f.Services.GetRequiredService<IServiceScopeFactory>(),
+            Options.Create(new SimulationOptions { HistoryBatchSize = 10, ReconcileIntervalSeconds = 1 }),
+            diagnostics,
+            NullLogger<TelemetryPersister>.Instance,
+            flakyQueue);
+
+        await persister.StartAsync(CancellationToken.None);
+        try
+        {
+            await Until(() => flakyQueue.AcknowledgeCount == 1);
+            Assert.True(flakyQueue.ReadAttempts >= 2);
+            Assert.True(await f.Query(db => db.TelemetryRead.AnyAsync(t => t.Id == sample.Id)));
+            Assert.Null(diagnostics.LastHistoryError);
+        }
+        finally
+        {
+            await persister.StopAsync(CancellationToken.None);
+        }
     }
 }

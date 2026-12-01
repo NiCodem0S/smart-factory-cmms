@@ -63,7 +63,7 @@ public sealed class RedisTelemetryStreamQueue(
                 maxLength: MaxStreamLength,
                 useApproximateMaxLength: true);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             await FallbackEnqueueAsync(sample, ex.Message, ct);
         }
@@ -191,7 +191,7 @@ public sealed class RedisTelemetryStreamQueue(
 
             return new QueuedTelemetryBatch(samples, validIds, FromRedisStream: true);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             WarnThrottled($"Redis Stream read failed ({ex.Message}); falling back to in-memory buffer.");
             return new QueuedTelemetryBatch(Array.Empty<TelemetryRead>(), Array.Empty<string>(), FromRedisStream: false);
@@ -209,7 +209,7 @@ public sealed class RedisTelemetryStreamQueue(
             var ids = streamEntryIds.Select(id => (RedisValue)id).ToArray();
             await db.StreamAcknowledgeAsync(StreamKey, GroupName, ids);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger.LogWarning(ex, "Could not acknowledge {Count} Redis Stream entries; idempotency will deduplicate on reclaim", streamEntryIds.Count);
         }
@@ -235,7 +235,7 @@ public sealed class RedisTelemetryStreamQueue(
                 total += await db.StreamLengthAsync(StreamKey);
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             // Stream might not exist yet before the first sample arrives.
             logger.LogDebug(ex, "Could not inspect Redis Stream {StreamKey} length", StreamKey);

@@ -28,6 +28,7 @@ import SimulationDrawer from "../simulation/SimulationDrawer";
 import TelemetryHistoryChart from "../simulation/TelemetryHistoryChart";
 import { useSimulationMachine } from "../../hooks/useSimulationMachine";
 import { telemetryTimestamp } from "../../utils/telemetrySeries";
+import { simulationMode } from "../../utils/simulationMode";
 import SimulationProperties from "../simulation/SimulationProperties";
 import SimulationCondition from "../simulation/SimulationCondition";
 import StatusBadge from "../common/StatusBadge";
@@ -119,6 +120,31 @@ export default function MachineDetails() {
     );
     const currentTelemetry = activeLiveState ?? latestSaved;
     const displayStatus = (isRealDevice ? liveState?.machineStatus : live?.machineStatus) ?? machine?.status;
+
+    const outputRateInfo = useMemo(() => {
+        if (!machine || machine.cycleTimeSeconds <= 0) {
+            return { rate: null as number | null, hint: "No cycle time" };
+        }
+        const status = displayStatus ?? machine.status;
+        if (status === "Error") return { rate: 0, hint: "Fault" };
+        if (status === "Maintenance") return { rate: 0, hint: "Maintenance" };
+        if (status !== "Running" && status !== "Warning") return { rate: 0, hint: status || "Stopped" };
+
+        if (!isRealDevice && live) {
+            const mode = simulationMode(live);
+            if (mode.label !== "Producing") {
+                return {
+                    rate: 0,
+                    hint: mode.label === "Idle — line halted" ? "Line halted" : mode.label,
+                };
+            }
+        }
+
+        return {
+            rate: Math.floor(3600 / machine.cycleTimeSeconds),
+            hint: `${machine.cycleTimeSeconds}s cycle`,
+        };
+    }, [machine, displayStatus, isRealDevice, live]);
 
     const value = (number: number | null | undefined) =>
         typeof number === "number" && Number.isFinite(number)
@@ -255,10 +281,7 @@ export default function MachineDetails() {
                 temperature: currentTelemetry?.temperature,
                 vibration: currentTelemetry?.vibration,
                 powerLoadKw: currentTelemetry?.powerLoadKw,
-                networkLatencyMs:
-                    currentTelemetry && "networkLatencyMs" in currentTelemetry
-                        ? currentTelemetry.networkLatencyMs
-                        : null,
+                outputRatePerHour: outputRateInfo.rate,
                 continuousOperationLabel: formatUpTime(
                     machine.lastStatusChangedAt,
                     displayStatus ?? machine.status
@@ -369,7 +392,7 @@ export default function MachineDetails() {
     const testCurl = `curl -X POST "${ingestUrl}" \\\n  -H "Content-Type: application/json" \\\n  -H "X-Device-Key: ${rotatedKey?.deviceKey ?? "<YOUR_DEVICE_KEY>"}" \\\n  -d '{"temperature": 62.4, "vibration": 1.3, "powerLoadKw": 14.8, "producedDelta": 1}'`;
 
     return (
-        <div className="flex flex-col h-full overflow-hidden">
+        <div className="sf-dark-compat flex flex-col h-full overflow-hidden">
             {/* Top Bar / Header */}
             <Header
                 showHallSelector={false}
@@ -495,16 +518,29 @@ export default function MachineDetails() {
                                 </div>
                             </div>
                             <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-                                <div className="text-xs text-slate-500 uppercase font-bold tracking-wider mb-1">
-                                    Network Ping
+                                <div className="flex items-center justify-between gap-2 mb-1">
+                                    <span className="text-xs text-slate-500 uppercase font-bold tracking-wider">
+                                        Output Rate
+                                    </span>
+                                    <span className="text-[10px] font-mono font-semibold text-slate-400">
+                                        {outputRateInfo.hint}
+                                    </span>
                                 </div>
-                                <div className="text-3xl font-bold text-blue-600">
-                                    {value(
-                                        currentTelemetry && "networkLatencyMs" in currentTelemetry
-                                            ? currentTelemetry.networkLatencyMs
-                                            : null
-                                    )}{" "}
-                                    <span className="text-base text-blue-400">ms</span>
+                                <div
+                                    className={`text-3xl font-bold ${
+                                        (outputRateInfo.rate ?? 0) > 0 ? "text-blue-600" : "text-slate-400"
+                                    }`}
+                                >
+                                    {outputRateInfo.rate !== null
+                                        ? outputRateInfo.rate.toLocaleString("en-GB")
+                                        : "—"}{" "}
+                                    <span
+                                        className={`text-base ${
+                                            (outputRateInfo.rate ?? 0) > 0 ? "text-blue-400" : "text-slate-400"
+                                        }`}
+                                    >
+                                        units/h
+                                    </span>
                                 </div>
                             </div>
                         </div>

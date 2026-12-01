@@ -64,15 +64,42 @@ public sealed class DashboardController(ApplicationDbContext db, IUserContext us
         var generatedAtUtc = DateTime.UtcNow;
         var accessibleMachines = db.Machines.AsNoTracking().Where(m => m.IsActive && hallIds.Contains(m.FactoryHallId));
         var machines = await DashboardQuery.ProjectMachines(accessibleMachines, db.TelemetryRead.AsNoTracking(), generatedAtUtc).ToListAsync(ct);
+        var sparklineCutoff = generatedAtUtc.AddMinutes(-30);
+        var recentTempsByMachine = machines.Count == 0
+            ? new Dictionary<Guid, IReadOnlyList<decimal>>()
+            : (await accessibleMachines
+                .Select(m => new
+                {
+                    m.Id,
+                    Temps = m.TelemetryReads
+                        .Where(t => t.Timestamp <= generatedAtUtc && t.Timestamp >= sparklineCutoff && t.Temperature.HasValue)
+                        .OrderByDescending(t => t.Timestamp)
+                        .ThenByDescending(t => t.Id)
+                        .Take(16)
+                        .Select(t => t.Temperature!.Value)
+                        .ToList()
+                })
+                .ToListAsync(ct))
+                .ToDictionary(
+                    x => x.Id,
+                    x => (IReadOnlyList<decimal>)x.Temps.AsEnumerable().Reverse().ToArray());
+
         for (int i = 0; i < machines.Count; i++)
         {
-            if (machines[i].LatestTelemetry is { } telemetry)
+            recentTempsByMachine.TryGetValue(machines[i].Id, out var recentTemps);
+            var updated = machines[i];
+            if (updated.LatestTelemetry is { } telemetry)
             {
-                machines[i] = machines[i] with
+                updated = updated with
                 {
                     LatestTelemetry = telemetry with { TimestampUtc = DateTime.SpecifyKind(telemetry.TimestampUtc, DateTimeKind.Utc) }
                 };
             }
+            if (recentTemps is { Count: > 0 })
+            {
+                updated = updated with { RecentTemperatures = recentTemps };
+            }
+            machines[i] = updated;
         }
 
         var accessibleIncidents = from incident in db.Incidents.AsNoTracking()
@@ -80,8 +107,12 @@ public sealed class DashboardController(ApplicationDbContext db, IUserContext us
                                   where incident.TriggeredAt <= generatedAtUtc
                                   select new { Incident = incident, Machine = machine };
         var criticalCount = await accessibleIncidents.CountAsync(i => i.Incident.Severity == "Critical" && i.Incident.Status == "Active", ct);
-        var incidents = await accessibleIncidents.OrderByDescending(i => i.Incident.TriggeredAt)
-            .ThenByDescending(i => i.Incident.Id).Take(RecentIncidentLimit)
+        var incidents = await accessibleIncidents
+            .OrderBy(i => i.Incident.Status == "Active" ? 0 : 1)
+            .ThenBy(i => i.Incident.Status == "Active" && i.Incident.Severity == "Critical" ? 0 : 1)
+            .ThenByDescending(i => i.Incident.TriggeredAt)
+            .ThenByDescending(i => i.Incident.Id)
+            .Take(RecentIncidentLimit)
             .Select(i => new DashboardIncidentDto(i.Incident.Id, i.Machine.Id, i.Machine.Name, i.Machine.FactoryHallId,
                 i.Incident.TriggeredAt, i.Incident.Severity, i.Incident.Status, i.Incident.Message)).ToListAsync(ct);
         for (int i = 0; i < incidents.Count; i++)

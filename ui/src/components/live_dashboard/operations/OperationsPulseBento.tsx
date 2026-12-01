@@ -409,7 +409,9 @@ export default function OperationsPulseBento({
                         <p className="text-[11px] mt-1 line-clamp-2 leading-snug" style={{ color: 'var(--sf-muted)' }}>
                             {topAlert && topAlertFact
                                 ? `${topAlertCode}: ${topAlertFact.metric}${topAlertFact.readingValue ? ` (${topAlertFact.readingValue})` : ''}`
-                                : 'All stations inside safe limits.'}
+                                : totalActiveAlertCount > 0
+                                  ? 'Active alert requires operator attention.'
+                                  : 'All stations inside safe limits.'}
                         </p>
                     </div>
 
@@ -426,6 +428,18 @@ export default function OperationsPulseBento({
                             <span className="truncate">Focus {topAlertCode}</span>
                             <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
                         </button>
+                    ) : totalActiveAlertCount > 0 ? (
+                        <div
+                            className="w-full py-1.5 px-2.5 rounded-xl text-[11.5px] font-bold text-center"
+                            style={{
+                                background: hasCritical
+                                    ? 'color-mix(in srgb, var(--sf-error) 14%, transparent)'
+                                    : 'color-mix(in srgb, var(--sf-warning) 16%, transparent)',
+                                color: hasCritical ? 'var(--sf-error)' : 'var(--sf-warning)',
+                            }}
+                        >
+                            Attention Required
+                        </div>
                     ) : (
                         <div
                             className="w-full py-1.5 px-2.5 rounded-xl text-[11.5px] font-bold text-center"

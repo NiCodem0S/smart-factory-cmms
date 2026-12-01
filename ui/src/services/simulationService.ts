@@ -1,6 +1,6 @@
 import axios from 'axios'
 import { apiClient } from './apiClient'
-import type { SimulationList, SimulationMachine, SimulationParameters, SimulationPreset, SimulationProfile, SimulationScenario } from '../types/simulation'
+import type { FactorySimulationPreset, FactorySimulationPresetResult, SimulationList, SimulationMachine, SimulationParameters, SimulationPreset, SimulationProfile, SimulationScenario } from '../types/simulation'
 
 export function simulationError(error: unknown): string {
   if (axios.isAxiosError(error)) {
@@ -12,6 +12,9 @@ export function simulationError(error: unknown): string {
 }
 export const simulationService = {
   automation: (enabled: boolean) => apiClient.put('/simulation/automation', { enabled }),
+  lineAutomation: (lineId: string, enabled: boolean) => apiClient.put(`/simulation/lines/${lineId}/automation`, { enabled }),
+  factoryPreset: async (preset: FactorySimulationPreset, hallId?: string | null) =>
+    (await apiClient.post<FactorySimulationPresetResult>('/simulation/factory-preset', { preset, hallId: hallId ?? null })).data,
   list: async (hallId?: string | null) => (await apiClient.get<SimulationList>('/simulation', { params: hallId ? { hallId } : {} })).data,
   state: async (id: string) => (await apiClient.get<SimulationMachine>(`/simulation/${id}/state`)).data,
   profile: async (id: string) => (await apiClient.get<SimulationProfile>(`/simulation/${id}/profile`)).data,

@@ -58,23 +58,36 @@ public class SimulationController(ApplicationDbContext db, IUserContext user,
             error = "Simulation is unavailable. Contact the system administrator.";
         }
 
+        var lineAutoRepair = machine.ProductionLine?.AutoRepairEnabled ?? true;
         return new(machine.Id, machine.Name, machine.FactoryHallId, machine.ProductionLineId, machine.Status,
                     machine.SimulationEnabled, status, error, state,
                     state is null ? null : Math.Max(0, (DateTimeOffset.UtcNow - state.LastTickAtUtc).TotalSeconds),
                     machine.SimulationProfile.ToDto(), machine.ProductionLine?.Status,
-                    runtime.AutomationEnabled, machine.AutomaticRepairAtUtc);
+                    runtime.AutomationEnabled && lineAutoRepair, machine.AutomaticRepairAtUtc);
     }
 
     [HttpGet]
     public async Task<ActionResult<SimulationListDto>> List([FromQuery] Guid? hallId, CancellationToken ct)
     {
         var query = Accessible();
+        var effectiveHallId = user.IsSuperAdmin ? hallId : user.FactoryHallId;
         if (hallId.HasValue && user.IsSuperAdmin)
         {
             query = query.Where(m => m.FactoryHallId == hallId);
         }
 
         var machines = await query.OrderBy(m => m.Name).ToListAsync(ct);
+        var linesQuery = db.ProductionLines.AsNoTracking()
+            .Where(l => db.Machines.Any(m => m.IsActive && m.TelemetrySource == TelemetrySource.Simulated && m.ProductionLineId == l.Id));
+        if (effectiveHallId.HasValue)
+        {
+            linesQuery = linesQuery.Where(l => l.FactoryHallId == effectiveHallId.Value);
+        }
+        var visibleLines = await linesQuery
+            .OrderBy(l => l.OrderInHall ?? int.MaxValue)
+            .ThenBy(l => l.Name)
+            .ToListAsync(ct);
+
         var available = await stateStore.IsAvailableAsync(ct);
         var result = new List<SimulationMachineDto>();
         foreach (var machine in machines)
@@ -90,7 +103,7 @@ public class SimulationController(ApplicationDbContext db, IUserContext user,
                     !user.IsSuperAdmin ? (runtime.ServiceError is null ? null : "Simulation service is unavailable.") : runtime.ServiceError,
                     result, diagnostics.Dropped, diagnostics.Persisted, diagnostics.PersistenceErrors, queueLength,
                     diagnostics.LastHistoryWriteAtUtc, !user.IsSuperAdmin && diagnostics.LastHistoryError is not null ? "History persistence is unavailable." : diagnostics.LastHistoryError,
-                    runtime.AutomationStatus(machines)));
+                    runtime.AutomationStatus(machines, visibleLines)));
     }
 
     [Authorize(Roles = "SuperAdmin")]
@@ -100,6 +113,26 @@ public class SimulationController(ApplicationDbContext db, IUserContext user,
         await runtime.SetAutomationAsync(SimulationActor.From(user),
             dto.Enabled ?? throw new SimulationRequestException(400, "Enabled is required."), ct);
         return NoContent();
+    }
+
+    [Authorize(Roles = "SuperAdmin,HallAdmin")]
+    [HttpPut("lines/{lineId:guid}/automation")]
+    public async Task<IActionResult> LineAutomation(Guid lineId, UpdateSimulationAutomationDto dto, CancellationToken ct)
+    {
+        await runtime.SetLineAutomationAsync(lineId, SimulationActor.From(user),
+            dto.Enabled ?? throw new SimulationRequestException(400, "Enabled is required."), ct);
+        return NoContent();
+    }
+
+    [Authorize(Roles = "SuperAdmin,HallAdmin")]
+    [HttpPost("factory-preset")]
+    public async Task<ActionResult<FactorySimulationPresetResultDto>> ApplyFactoryPreset(
+        [FromBody] ApplyFactorySimulationPresetDto dto,
+        CancellationToken ct)
+    {
+        var preset = dto.Preset ?? throw new SimulationRequestException(400, "Preset is required.");
+        var result = await runtime.ApplyFactoryPresetAsync(SimulationActor.From(user), preset, dto.HallId, ct);
+        return Ok(result);
     }
 
     [HttpGet("{machineId:guid}/state")]

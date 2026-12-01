@@ -24,14 +24,20 @@ public sealed class DemoMaintenanceHostedService(
             "Demo maintenance active: Auto-Heal every {HealMinutes}m (grace {GraceMinutes}m), Soft Reset every {ResetHours}h.",
             healInterval.TotalMinutes, demoMode.Options.HaltedLineHealMinutes, resetInterval.TotalHours);
 
-        // Give SimulationOrchestrator time to initialize workers before first Auto-Heal sweep
+        // Give SimulationOrchestrator time to initialize workers, then boot idle baseline lines
+        // (so L2 with MC-12 in Chaos runs and produces a live fault instead of staying idle-halted).
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(45), stoppingToken);
+            await Task.Delay(TimeSpan.FromSeconds(12), stoppingToken);
+            await maintenance.BootStartupLinesAsync(stoppingToken);
         }
         catch (OperationCanceledException)
         {
             return;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Demo startup baseline line boot failed; continuing maintenance loop.");
         }
 
         using var timer = new PeriodicTimer(healInterval);

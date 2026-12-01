@@ -296,8 +296,7 @@ public sealed partial class SimulationOrchestrator
     private static async Task ResolveSimulationIncidents(ApplicationDbContext db, Guid machineId, CancellationToken ct)
     {
         var incidents = await db.Incidents
-            .Where(i => i.MachineId == machineId && i.Status == "Active" &&
-                (i.Message.StartsWith("Simulation:") || i.Message.StartsWith("Telemetry:")))
+            .Where(i => i.MachineId == machineId && i.Status == "Active")
             .ToListAsync(ct);
         foreach (var incident in incidents)
         {
@@ -310,6 +309,115 @@ public sealed partial class SimulationOrchestrator
 
     public Task ApplyPresetAsync(Guid id, SimulationActor actor, ApplySimulationPresetDto dto, CancellationToken ct = default) =>
         ChangeProfile(id, actor, dto.Version, null, dto.Preset ?? throw new SimulationRequestException(400, "Preset is required."), ct);
+
+    public Task<FactorySimulationPresetResultDto> ApplyFactoryPresetAsync(
+        SimulationActor actor,
+        FactorySimulationPreset preset,
+        Guid? requestedHallId,
+        CancellationToken ct = default) =>
+        Command(actor, async (services, token) =>
+        {
+            actor.RequireAdmin();
+            if (!Enum.IsDefined(preset))
+            {
+                throw new SimulationRequestException(400, "Unknown factory simulation preset.");
+            }
+
+            Guid? effectiveHallId;
+            if (actor.Role == UserRole.SuperAdmin)
+            {
+                effectiveHallId = requestedHallId;
+            }
+            else
+            {
+                if (requestedHallId.HasValue && requestedHallId != actor.HallId)
+                {
+                    throw new SimulationRequestException(404, "Factory hall not found.");
+                }
+                effectiveHallId = actor.HallId;
+            }
+
+            var db = services.GetRequiredService<ApplicationDbContext>();
+            var machinesQuery = Machines(db)
+                .Where(m => m.IsActive && m.TelemetrySource == TelemetrySource.Simulated);
+            if (effectiveHallId.HasValue)
+            {
+                var hid = effectiveHallId.Value;
+                machinesQuery = machinesQuery.Where(m => m.FactoryHallId == hid);
+            }
+
+            var machines = await machinesQuery.ToListAsync(token);
+            var tickMs = _options.DefaultTickIntervalMs;
+
+            foreach (var machine in machines)
+            {
+                var targetPreset = preset switch
+                {
+                    FactorySimulationPreset.DemoDefault => DatabaseSeeder.GetDefaultPresetForMachine(machine.SerialNumber),
+                    FactorySimulationPreset.AllStable => SimulationPreset.Stable,
+                    FactorySimulationPreset.AgingFleet => SimulationPreset.WearAndTear,
+                    FactorySimulationPreset.PlantChaos => SimulationPreset.Chaos,
+                    _ => SimulationPreset.Stable
+                };
+
+                if (machine.SimulationProfile is null)
+                {
+                    machine.SimulationProfile = SimulationProfileFactory.CreateForPreset(machine, tickMs, targetPreset);
+                }
+                else
+                {
+                    var parameters = SimulationPresets.Create(targetPreset, machine.SimulationProfile);
+                    SimulationProfileFactory.ApplyPresetParameters(machine.SimulationProfile, parameters, targetPreset);
+                }
+
+                SimulationProfileFactory.SynchronizeNominalProperties(machine);
+            }
+
+            var updatedLines = 0;
+            if (preset is FactorySimulationPreset.DemoDefault or FactorySimulationPreset.AllStable)
+            {
+                var linesQuery = db.ProductionLines.AsQueryable();
+                if (effectiveHallId.HasValue)
+                {
+                    var hid = effectiveHallId.Value;
+                    linesQuery = linesQuery.Where(l => l.FactoryHallId == hid);
+                }
+                var lines = await linesQuery.ToListAsync(token);
+                var disabledLineIds = new HashSet<Guid>();
+                foreach (var line in lines)
+                {
+                    var desiredAutoRepair = preset == FactorySimulationPreset.AllStable
+                        ? true
+                        : DatabaseSeeder.GetDefaultAutoRepairForLine(line.Name);
+                    if (line.AutoRepairEnabled != desiredAutoRepair)
+                    {
+                        line.AutoRepairEnabled = desiredAutoRepair;
+                        updatedLines++;
+                    }
+                    if (!desiredAutoRepair)
+                    {
+                        disabledLineIds.Add(line.Id);
+                    }
+                }
+
+                if (disabledLineIds.Count > 0)
+                {
+                    foreach (var machine in machines.Where(m => m.ProductionLineId.HasValue && disabledLineIds.Contains(m.ProductionLineId.Value)))
+                    {
+                        machine.AutomaticRepairAtUtc = null;
+                    }
+                }
+            }
+
+            await db.SaveChangesAsync(token);
+            foreach (var machine in machines)
+            {
+                RefreshWorkerConfiguration(machine);
+            }
+
+            _automationWarning = null;
+            return new FactorySimulationPresetResultDto(preset, machines.Count, updatedLines);
+        }, ct);
 
     private Task<Machine> ChangeProfile(Guid id, SimulationActor actor, long expectedVersion, SimulationParameters? parameters, SimulationPreset preset, CancellationToken ct) =>
         Command(actor, async (services, token) =>

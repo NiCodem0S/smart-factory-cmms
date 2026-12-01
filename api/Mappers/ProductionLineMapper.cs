@@ -16,6 +16,7 @@ public static class ProductionLineMapper
             : null,
         CurrentProductId = entity.CurrentProductId,
         FactoryHallId = entity.FactoryHallId,
+        AutoRepairEnabled = entity.AutoRepairEnabled,
         Machines = entity.Machines
             .Where(m => m.IsActive)
             .OrderBy(m => m.OrderInLine)

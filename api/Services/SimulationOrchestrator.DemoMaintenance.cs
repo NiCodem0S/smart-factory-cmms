@@ -57,6 +57,8 @@ public sealed partial class SimulationOrchestrator
 
             foreach (var line in baselineLines)
             {
+                if (!force && !line.AutoRepairEnabled) continue;
+
                 var lineMachines = line.Machines.Where(m => m.IsActive && m.TelemetrySource == TelemetrySource.Simulated).ToList();
                 if (lineMachines.Count == 0) continue;
 
@@ -95,6 +97,7 @@ public sealed partial class SimulationOrchestrator
                     // Graceful DB-only recovery if Redis is momentarily unavailable
                     foreach (var machine in lineMachines.Where(m => m.Status != MachineStatus.Running))
                     {
+                        await ResolveSimulationIncidents(db, machine.Id, ct);
                         machine.Status = MachineStatus.Running;
                         machine.AutomaticRepairAtUtc = null;
                         healedMachines++;
@@ -148,7 +151,71 @@ public sealed partial class SimulationOrchestrator
                 healedMachines++;
             }
 
+            // Clear any orphaned Active Critical incidents on simulated machines already back in Running/Offline state
+            var orphanedCritical = await db.Incidents
+                .Where(i => i.Status == "Active" &&
+                            i.Severity == "Critical" &&
+                            i.Machine != null &&
+                            i.Machine.IsActive &&
+                            i.Machine.TelemetrySource == TelemetrySource.Simulated &&
+                            (i.Machine.Status == MachineStatus.Running || i.Machine.Status == MachineStatus.Offline))
+                .ToListAsync(ct);
+            if (orphanedCritical.Count > 0)
+            {
+                foreach (var incident in orphanedCritical)
+                {
+                    incident.Status = "Resolved";
+                }
+                await db.SaveChangesAsync(ct);
+            }
+
             return (healedLines, healedMachines);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// Starts baseline lines that are only Halted from a cold process restart (zero Error/Maintenance machines)
+    /// so lines with AutoRepairEnabled=false (e.g. L2 with MC-12 in Chaos) begin running and produce a live fault.
+    public async Task BootIdleBaselineLinesAsync(CancellationToken ct = default)
+    {
+        if (_shuttingDown) return;
+
+        await _gate.WaitAsync(ct);
+        try
+        {
+            if (!_initialized || _shuttingDown) return;
+
+            using var scope = scopes.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            RedisAvailable = await stateStore.IsAvailableAsync(ct);
+            if (!RedisAvailable) return;
+
+            var baselineLines = (await db.ProductionLines
+                .Include(l => l.Machines)
+                .ToListAsync(ct))
+                .Where(l => DatabaseSeeder.BaselineLineNames.Contains(l.Name))
+                .ToList();
+
+            var now = DateTimeOffset.UtcNow;
+            foreach (var line in baselineLines)
+            {
+                if (line.Status != ProductionLinePolicy.Halted) continue;
+                var lineMachines = line.Machines
+                    .Where(m => m.IsActive && m.TelemetrySource == TelemetrySource.Simulated)
+                    .ToList();
+                if (lineMachines.Count == 0) continue;
+
+                // If something is already broken or in maintenance on a manual-repair line, preserve it for visitors!
+                if (!line.AutoRepairEnabled && lineMachines.Any(m => m.Status is MachineStatus.Error or MachineStatus.Maintenance))
+                {
+                    continue;
+                }
+
+                await RecoverLineLocked(line.Id, emergency: line.AutoRepairEnabled, now, ct);
+            }
         }
         finally
         {

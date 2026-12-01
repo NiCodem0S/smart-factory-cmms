@@ -21,8 +21,25 @@ public sealed class UpdateSimulationAutomationDto
     public bool? Enabled { get; set; }
 }
 
+public sealed class ApplyFactorySimulationPresetDto
+{
+    [Required, EnumDataType(typeof(FactorySimulationPreset))]
+    public FactorySimulationPreset? Preset { get; set; }
+
+    public Guid? HallId { get; set; }
+}
+
+public sealed record FactorySimulationPresetResultDto(
+    FactorySimulationPreset Preset,
+    int UpdatedMachines,
+    int UpdatedLines);
+
+public sealed record SimulationLineAutomationDto(Guid LineId, string Name, string Status, Guid FactoryHallId,
+    bool AutoRepairEnabled, int PendingRepairs, int FaultedMachines);
+
 public sealed record SimulationAutomationDto(bool Enabled, int HealthyLinesInView, int PendingRepairsInView,
-    int RepairMinSeconds, int RepairMaxSeconds, string? Warning);
+    int RepairMinSeconds, int RepairMaxSeconds, string? Warning,
+    IReadOnlyList<SimulationLineAutomationDto> Lines);
 
 public sealed record SimulationListDto(bool RedisAvailable, string? ServiceError,
     IReadOnlyList<SimulationMachineDto> Machines, long DroppedHistorySamples, long PersistedHistorySamples,

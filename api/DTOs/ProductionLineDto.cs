@@ -9,6 +9,7 @@ namespace SmartFactoryCMMS.Api.DTOs
         public DateTime? LastStatusChangedAt { get; set; } = DateTime.UtcNow;
         public Guid? CurrentProductId { get; set; }
         public Guid FactoryHallId { get; set; }
+        public bool AutoRepairEnabled { get; set; } = true;
         public List<MachineProductionLineDto> Machines { get; set; } = new();
     }
 }

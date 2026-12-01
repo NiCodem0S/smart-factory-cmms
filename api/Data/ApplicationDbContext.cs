@@ -109,7 +109,10 @@ namespace SmartFactoryCMMS.Api.Data
         public DbSet<SimulationCheckpoint> SimulationCheckpoints { get; set; }
 
         public SimulationProfile CreateDefaultSimulationProfile(Machine machine) =>
-            SimulationProfileFactory.CreateStable(machine, _simulationOptions.DefaultTickIntervalMs);
+            SimulationProfileFactory.CreateForPreset(
+                machine,
+                _simulationOptions.DefaultTickIntervalMs,
+                DatabaseSeeder.GetDefaultPresetForMachine(machine.SerialNumber));
 
         public override int SaveChanges(bool acceptAllChangesOnSuccess)
         {

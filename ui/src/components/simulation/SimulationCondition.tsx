@@ -10,6 +10,7 @@ import {
   TrendingUp,
   Wrench,
 } from 'lucide-react'
+import { useTheme } from '../../context/ThemeContext'
 import type { PredictiveMachineItem } from '../../types/predictive'
 import type { SimulationMachine } from '../../types/simulation'
 
@@ -42,6 +43,8 @@ export default function SimulationCondition({
   schedulingWo = false,
   onScheduleWo,
 }: SimulationConditionProps) {
+  const { theme } = useTheme()
+  const gaugeTrack = theme === 'dark' ? '#1f2330' : '#f1f5f9'
   const simWear = machine?.state?.wear
   const fallbackRemaining = simWear === undefined ? null : Math.round((1 - simWear) * 100)
   const fault = machine?.machineStatus === 'Error' || predictive?.status === 'Error'
@@ -152,10 +155,13 @@ export default function SimulationCondition({
             <div
               className="absolute h-[190px] w-[190px] rounded-full transition-all duration-500"
               style={{
-                background: `conic-gradient(from 270deg, ${color} 0deg, ${color} ${(gaugeScore ?? 0) * 1.8}deg, #f1f5f9 ${(gaugeScore ?? 0) * 1.8}deg, #f1f5f9 180deg, transparent 180deg)`,
+                background: `conic-gradient(from 270deg, ${color} 0deg, ${color} ${(gaugeScore ?? 0) * 1.8}deg, ${gaugeTrack} ${(gaugeScore ?? 0) * 1.8}deg, ${gaugeTrack} 180deg, transparent 180deg)`,
               }}
             />
-            <div className="absolute left-[16px] top-[16px] h-[158px] w-[158px] rounded-full bg-white" />
+            <div
+              className="absolute left-[16px] top-[16px] h-[158px] w-[158px] rounded-full"
+              style={{ background: 'var(--sf-surface)' }}
+            />
             <div className="absolute bottom-0 w-full text-center leading-none">
               <span className="text-4xl font-black tracking-tight" style={{ color }}>
                 {gaugeScore === null ? '—' : predictive ? gaugeScore : `${gaugeScore}%`}

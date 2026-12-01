@@ -5,15 +5,358 @@
     --font-sans: 'Inter Variable', 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 
+:root {
+    --sf-bg: #f1f5f9;
+    --sf-surface: #ffffff;
+    --sf-surface-2: #f8fafc;
+    --sf-border: #e2e8f0;
+    --sf-border-strong: #cbd5e1;
+    --sf-text: #0f172a;
+    --sf-text-2: #334155;
+    --sf-muted: #64748b;
+    --sf-accent: #2563eb;
+    --sf-accent-soft: rgba(37, 99, 235, 0.1);
+    --sf-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 26px -14px rgba(15, 23, 42, 0.09);
+
+    --sf-running: #10b981;
+    --sf-running-bg: rgba(16, 185, 129, 0.11);
+    --sf-warning: #f59e0b;
+    --sf-warning-bg: rgba(245, 158, 11, 0.13);
+    --sf-error: #ef4444;
+    --sf-error-bg: rgba(239, 68, 68, 0.12);
+    --sf-maint: #8b5cf6;
+    --sf-maint-bg: rgba(139, 92, 246, 0.12);
+    --sf-offline: #94a3b8;
+    --sf-offline-bg: rgba(148, 163, 184, 0.14);
+}
+
+:root[data-theme='dark'] {
+    /* Carbon Obsidian & Precision Cobalt */
+    --sf-bg: #090a0d;
+    --sf-surface: #12141a;
+    --sf-surface-2: #191c24;
+    --sf-border: rgba(255, 255, 255, 0.085);
+    --sf-border-strong: rgba(255, 255, 255, 0.16);
+    --sf-text: #f5f6f8;
+    --sf-text-2: #c6cbd4;
+    --sf-muted: #858d9d;
+    --sf-accent: #5ea2ff;
+    --sf-accent-soft: rgba(94, 162, 255, 0.14);
+    --sf-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.045),
+        0 1px 2px rgba(0, 0, 0, 0.45),
+        0 18px 40px -18px rgba(0, 0, 0, 0.78);
+
+    --sf-running: #2dd4a0;
+    --sf-running-bg: rgba(45, 212, 160, 0.13);
+    --sf-warning: #f5b73b;
+    --sf-warning-bg: rgba(245, 183, 59, 0.14);
+    --sf-error: #ff647c;
+    --sf-error-bg: rgba(255, 100, 124, 0.15);
+    --sf-maint: #b692ff;
+    --sf-maint-bg: rgba(182, 146, 255, 0.15);
+    --sf-offline: #717888;
+    --sf-offline-bg: rgba(113, 120, 136, 0.17);
+}
+
 html, body {
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
+    background-color: var(--sf-bg);
+    color: var(--sf-text);
 }
 
 .sidebar-navigation { scrollbar-width: none; }
 .sidebar-navigation::-webkit-scrollbar { display: none; }
 
-.simulation-drawer[open] { animation: simulation-slide-in 180ms ease-out; }
-.simulation-drawer::backdrop { background: rgb(15 23 42 / 35%); backdrop-filter: blur(3px); }
-@keyframes simulation-slide-in { from { transform: translateX(100%); opacity: .7; } to { transform: translateX(0); opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .simulation-drawer[open] { animation: none; } }
+.simulation-drawer-backdrop {
+    background: rgb(15 23 42 / 38%);
+    transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: opacity;
+}
+:root[data-theme='dark'] .simulation-drawer-backdrop {
+    background: rgb(0 0 0 / 60%);
+}
+.simulation-drawer-panel {
+    transform: translate3d(100%, 0, 0);
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: transform;
+    contain: layout paint;
+}
+.simulation-drawer-panel[data-open="true"] {
+    transform: translate3d(0, 0, 0);
+}
+@media (prefers-reduced-motion: reduce) {
+    .simulation-drawer-backdrop,
+    .simulation-drawer-panel {
+        transition: none;
+    }
+}
+
+/* ==========================================================================
+   Unified Dark Theme Layer for Tailwind-styled pages, drawers & modals
+   (Production Lines, Machine Details, Machine Simulation, Modals & Drawers)
+   ========================================================================== */
+:root[data-theme='dark'] .sf-dark-compat {
+    background:
+        radial-gradient(ellipse 80% 42% at 50% -10%, rgba(94, 162, 255, 0.065), transparent 65%),
+        var(--sf-bg);
+    color: var(--sf-text);
+}
+
+/* Page & card surfaces */
+:root[data-theme='dark'] .sf-dark-compat .bg-slate-50,
+:root[data-theme='dark'] .sf-dark-compat.bg-slate-50,
+:root[data-theme='dark'] .sf-dark-compat .bg-gray-50 {
+    background-color: var(--sf-bg) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat > .bg-slate-50 {
+    background-color: transparent !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .bg-white,
+:root[data-theme='dark'] .sf-dark-compat.bg-white,
+:root[data-theme='dark'] .sf-dark-compat .bg-white\/95 {
+    background: var(--sf-surface) !important;
+    background-color: var(--sf-surface) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat thead.bg-slate-50,
+:root[data-theme='dark'] .sf-dark-compat .bg-white > .bg-slate-50,
+:root[data-theme='dark'] .sf-dark-compat .bg-white .bg-slate-50\/50,
+:root[data-theme='dark'] .sf-dark-compat .bg-slate-50\/50,
+:root[data-theme='dark'] .sf-dark-compat .bg-slate-50\/70,
+:root[data-theme='dark'] .sf-dark-compat .bg-slate-100,
+:root[data-theme='dark'] .sf-dark-compat .bg-white\/80,
+:root[data-theme='dark'] .sf-dark-compat .bg-gray-100 {
+    background-color: var(--sf-surface-2) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .bg-slate-200,
+:root[data-theme='dark'] .sf-dark-compat .bg-slate-200\/70,
+:root[data-theme='dark'] .sf-dark-compat .bg-slate-200\/80,
+:root[data-theme='dark'] .sf-dark-compat .hover\:bg-slate-200:hover {
+    background-color: #242834 !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .hover\:bg-slate-50:hover,
+:root[data-theme='dark'] .sf-dark-compat .hover\:bg-slate-100:hover {
+    background-color: #20242f !important;
+}
+
+/* Borders & dividers */
+:root[data-theme='dark'] .sf-dark-compat.border-slate-100,
+:root[data-theme='dark'] .sf-dark-compat.border-slate-200,
+:root[data-theme='dark'] .sf-dark-compat .border-slate-100,
+:root[data-theme='dark'] .sf-dark-compat .border-slate-200,
+:root[data-theme='dark'] .sf-dark-compat .border-slate-200\/60,
+:root[data-theme='dark'] .sf-dark-compat .border-slate-200\/70,
+:root[data-theme='dark'] .sf-dark-compat .border-slate-200\/80,
+:root[data-theme='dark'] .sf-dark-compat .border-gray-200,
+:root[data-theme='dark'] .sf-dark-compat .divide-slate-100 > :not(:first-child),
+:root[data-theme='dark'] .sf-dark-compat .divide-slate-200 > :not(:first-child) {
+    border-color: var(--sf-border) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .border-slate-300 {
+    border-color: var(--sf-border-strong) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .border-white {
+    border-color: var(--sf-surface) !important;
+}
+
+/* Typography */
+:root[data-theme='dark'] .sf-dark-compat .text-slate-900,
+:root[data-theme='dark'] .sf-dark-compat .text-slate-800,
+:root[data-theme='dark'] .sf-dark-compat .text-gray-900 {
+    color: var(--sf-text) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .text-slate-700,
+:root[data-theme='dark'] .sf-dark-compat .text-slate-600 {
+    color: var(--sf-text-2) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .text-slate-500,
+:root[data-theme='dark'] .sf-dark-compat .text-slate-400 {
+    color: var(--sf-muted) !important;
+}
+
+/* Tinted status & accent surfaces */
+:root[data-theme='dark'] .sf-dark-compat .bg-green-50,
+:root[data-theme='dark'] .sf-dark-compat .bg-emerald-50,
+:root[data-theme='dark'] .sf-dark-compat .bg-emerald-50\/30,
+:root[data-theme='dark'] .sf-dark-compat .bg-emerald-50\/40,
+:root[data-theme='dark'] .sf-dark-compat .bg-emerald-50\/60,
+:root[data-theme='dark'] .sf-dark-compat .hover\:bg-emerald-50\/80:hover,
+:root[data-theme='dark'] .sf-dark-compat .hover\:bg-green-50:hover {
+    background-color: rgba(45, 212, 160, 0.13) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .border-green-200,
+:root[data-theme='dark'] .sf-dark-compat .border-emerald-100,
+:root[data-theme='dark'] .sf-dark-compat .border-emerald-200,
+:root[data-theme='dark'] .sf-dark-compat .border-emerald-200\/80 {
+    border-color: rgba(45, 212, 160, 0.30) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .bg-emerald-100 {
+    background-color: rgba(45, 212, 160, 0.20) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .ring-emerald-100 {
+    --tw-ring-color: rgba(45, 212, 160, 0.24) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .text-green-700,
+:root[data-theme='dark'] .sf-dark-compat .text-green-600,
+:root[data-theme='dark'] .sf-dark-compat .text-emerald-700,
+:root[data-theme='dark'] .sf-dark-compat .text-emerald-800,
+:root[data-theme='dark'] .sf-dark-compat .text-emerald-600 {
+    color: var(--sf-running) !important;
+}
+
+:root[data-theme='dark'] .sf-dark-compat .bg-amber-50,
+:root[data-theme='dark'] .sf-dark-compat .bg-amber-50\/40,
+:root[data-theme='dark'] .sf-dark-compat .hover\:bg-amber-50\/80:hover {
+    background-color: rgba(245, 183, 59, 0.13) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .bg-amber-100 {
+    background-color: rgba(245, 183, 59, 0.20) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .border-amber-200,
+:root[data-theme='dark'] .sf-dark-compat .border-amber-200\/80 {
+    border-color: rgba(245, 183, 59, 0.32) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .ring-amber-100 {
+    --tw-ring-color: rgba(245, 183, 59, 0.22) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .text-amber-600,
+:root[data-theme='dark'] .sf-dark-compat .text-amber-700,
+:root[data-theme='dark'] .sf-dark-compat .text-amber-800,
+:root[data-theme='dark'] .sf-dark-compat .text-amber-900,
+:root[data-theme='dark'] .sf-dark-compat .text-yellow-600 {
+    color: var(--sf-warning) !important;
+}
+
+:root[data-theme='dark'] .sf-dark-compat .bg-red-50,
+:root[data-theme='dark'] .sf-dark-compat .bg-red-50\/40,
+:root[data-theme='dark'] .sf-dark-compat .bg-rose-50,
+:root[data-theme='dark'] .sf-dark-compat .bg-rose-50\/40,
+:root[data-theme='dark'] .sf-dark-compat .hover\:bg-rose-50\/80:hover,
+:root[data-theme='dark'] .sf-dark-compat .hover\:bg-red-50:hover {
+    background-color: rgba(255, 100, 124, 0.14) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .bg-rose-100 {
+    background-color: rgba(255, 100, 124, 0.22) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .border-red-100,
+:root[data-theme='dark'] .sf-dark-compat .border-red-200,
+:root[data-theme='dark'] .sf-dark-compat .border-red-300,
+:root[data-theme='dark'] .sf-dark-compat .border-rose-200,
+:root[data-theme='dark'] .sf-dark-compat .border-rose-200\/80 {
+    border-color: rgba(255, 100, 124, 0.34) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .ring-red-100 {
+    --tw-ring-color: rgba(255, 100, 124, 0.22) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .text-red-700,
+:root[data-theme='dark'] .sf-dark-compat .text-red-600,
+:root[data-theme='dark'] .sf-dark-compat .text-rose-800,
+:root[data-theme='dark'] .sf-dark-compat .text-rose-700,
+:root[data-theme='dark'] .sf-dark-compat .text-rose-600 {
+    color: var(--sf-error) !important;
+}
+
+:root[data-theme='dark'] .sf-dark-compat .bg-blue-50,
+:root[data-theme='dark'] .sf-dark-compat .bg-blue-50\/60,
+:root[data-theme='dark'] .sf-dark-compat .hover\:bg-blue-50:hover,
+:root[data-theme='dark'] .sf-dark-compat .hover\:bg-blue-100:hover {
+    background-color: rgba(94, 162, 255, 0.14) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .bg-blue-100 {
+    background-color: rgba(94, 162, 255, 0.20) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .border-blue-200 {
+    border-color: rgba(94, 162, 255, 0.32) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .ring-blue-100,
+:root[data-theme='dark'] .sf-dark-compat .ring-blue-200 {
+    --tw-ring-color: rgba(94, 162, 255, 0.28) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .text-blue-800,
+:root[data-theme='dark'] .sf-dark-compat .text-blue-700,
+:root[data-theme='dark'] .sf-dark-compat .text-blue-600 {
+    color: var(--sf-accent) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .bg-blue-200 {
+    background-color: rgba(94, 162, 255, 0.32) !important;
+}
+
+:root[data-theme='dark'] .sf-dark-compat .bg-violet-50,
+:root[data-theme='dark'] .sf-dark-compat .bg-violet-50\/40,
+:root[data-theme='dark'] .sf-dark-compat .bg-violet-50\/50,
+:root[data-theme='dark'] .sf-dark-compat .bg-violet-50\/70,
+:root[data-theme='dark'] .sf-dark-compat .hover\:bg-violet-50\/50:hover,
+:root[data-theme='dark'] .sf-dark-compat .hover\:bg-violet-50\/80:hover {
+    background-color: rgba(182, 146, 255, 0.13) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .bg-violet-100 {
+    background-color: rgba(182, 146, 255, 0.22) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .border-violet-100,
+:root[data-theme='dark'] .sf-dark-compat .border-violet-200,
+:root[data-theme='dark'] .sf-dark-compat .border-violet-200\/80 {
+    border-color: rgba(182, 146, 255, 0.32) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .text-violet-800,
+:root[data-theme='dark'] .sf-dark-compat .text-violet-700,
+:root[data-theme='dark'] .sf-dark-compat .text-violet-600,
+:root[data-theme='dark'] .sf-dark-compat .text-indigo-600 {
+    color: var(--sf-maint) !important;
+}
+
+/* Toggle switches inside dark-compat surfaces */
+:root[data-theme='dark'] .sf-dark-compat [role='switch'].bg-slate-300 {
+    background-color: #2b3040 !important;
+}
+:root[data-theme='dark'] .sf-dark-compat [role='switch'] .bg-white {
+    background-color: #ffffff !important;
+}
+
+/* Form controls inside dark-compat pages & modals */
+:root[data-theme='dark'] .sf-dark-compat input:not([type='checkbox']):not([type='radio']),
+:root[data-theme='dark'] .sf-dark-compat select,
+:root[data-theme='dark'] .sf-dark-compat textarea {
+    background-color: var(--sf-surface-2) !important;
+    border-color: var(--sf-border-strong) !important;
+    color: var(--sf-text) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat input.border-red-300,
+:root[data-theme='dark'] .sf-dark-compat input.border-red-400,
+:root[data-theme='dark'] .sf-dark-compat input.border-red-500 {
+    border-color: rgba(255, 100, 124, 0.55) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat input.text-red-700 {
+    color: var(--sf-error) !important;
+}
+:root[data-theme='dark'] .sf-dark-compat input::placeholder,
+:root[data-theme='dark'] .sf-dark-compat textarea::placeholder {
+    color: var(--sf-muted) !important;
+}
+
+/* Keep intentionally dark banners/headers & primary solid buttons crisp */
+:root[data-theme='dark'] .sf-dark-compat .bg-slate-900 {
+    background-color: #161922 !important;
+    border: 1px solid var(--sf-border);
+}
+:root[data-theme='dark'] .sf-dark-compat .bg-slate-900 .text-white,
+:root[data-theme='dark'] .sf-dark-compat .bg-slate-900.text-white,
+:root[data-theme='dark'] .sf-dark-compat .from-slate-900 .text-white,
+:root[data-theme='dark'] .sf-dark-compat .from-slate-900.text-white,
+:root[data-theme='dark'] .sf-dark-compat .bg-blue-600,
+:root[data-theme='dark'] .sf-dark-compat .bg-violet-600,
+:root[data-theme='dark'] .sf-dark-compat .bg-red-600,
+:root[data-theme='dark'] .sf-dark-compat .bg-emerald-600 {
+    color: #ffffff !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .bg-slate-800 {
+    background-color: #202430 !important;
+    color: #ffffff !important;
+    border: 1px solid var(--sf-border-strong);
+}
+:root[data-theme='dark'] .sf-dark-compat .hover\:bg-slate-900:hover {
+    background-color: #2a3040 !important;
+}
+:root[data-theme='dark'] .sf-dark-compat .shadow-sm {
+    box-shadow: var(--sf-shadow) !important;
+}

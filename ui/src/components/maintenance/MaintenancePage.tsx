@@ -28,6 +28,7 @@ import {
 import { useAuth } from '../../context/AuthContext'
 import { useFactory } from '../../context/FactoryContext'
 import { NavigationContext } from '../../context/NavigationContext'
+import { useTheme } from '../../context/ThemeContext'
 import {
     deleteMaintenanceWorkOrder,
     fetchMaintenanceOverview,
@@ -58,7 +59,6 @@ import CreateWorkOrderModal from './CreateWorkOrderModal'
 import WorkOrderDetailDrawer from './WorkOrderDetailDrawer'
 import '../live_dashboard/operations/operations-dashboard.css'
 
-const THEME_STORAGE_KEY = 'sf-operations-theme'
 const COUNT_CAP = 9999
 
 const AVATAR_PALETTE = [
@@ -132,10 +132,7 @@ export default function MaintenancePage() {
     const isSuperAdmin = user?.role === 'SuperAdmin'
     const canManageMachines = user?.role === 'SuperAdmin' || user?.role === 'HallAdmin'
 
-    const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-        const stored = localStorage.getItem(THEME_STORAGE_KEY)
-        return stored === 'dark' ? 'dark' : 'light'
-    })
+    const { theme, toggleTheme } = useTheme()
 
     // Kanban Board is the default primary view (matching original mockup), with optional List fallback
     const [viewMode, setViewMode] = useState<'board' | 'list'>('board')
@@ -178,14 +175,6 @@ export default function MaintenancePage() {
         setToast(message)
         if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
         toastTimerRef.current = window.setTimeout(() => setToast(null), 3500)
-    }
-
-    const toggleTheme = () => {
-        setTheme(prev => {
-            const next = prev === 'light' ? 'dark' : 'light'
-            localStorage.setItem(THEME_STORAGE_KEY, next)
-            return next
-        })
     }
 
     useEffect(() => {

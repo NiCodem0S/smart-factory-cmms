@@ -10,7 +10,10 @@ export default function AppLayout({ children }: AppLayoutProps) {
 	const [isSidebarOpen, setIsSidebarOpen] = useState(false)
 
 	return (
-		<div className='flex h-dvh bg-gray-100 overflow-hidden'>
+		<div
+			className='flex h-dvh overflow-hidden transition-colors duration-200'
+			style={{ background: 'var(--sf-bg)', color: 'var(--sf-text)' }}
+		>
 			<Sidebar isOpen={isSidebarOpen} setIsOpen={setIsSidebarOpen} />
 
 			<div className='flex flex-col flex-1 w-full overflow-hidden'>

@@ -14,7 +14,7 @@ export default function ProductionLines() {
     const { lines, isLoading, error, refetch } = useProductionLinesByHallsId(selectedHallId);
 
     return (
-        <div className="flex flex-col h-full overflow-hidden">
+        <div className="sf-dark-compat flex flex-col h-full overflow-hidden">
             <Header
                 leftContent={
                     <div>

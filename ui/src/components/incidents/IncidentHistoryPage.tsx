@@ -25,6 +25,7 @@ import {
 import { useAuth } from '../../context/AuthContext'
 import { useFactory } from '../../context/FactoryContext'
 import { NavigationContext } from '../../context/NavigationContext'
+import { useTheme } from '../../context/ThemeContext'
 import { dispatchDashboardWorkOrder } from '../../services/dashboardService'
 import { fetchIncidentHistory, updateIncidentStatus } from '../../services/incidentsService'
 import { fetchLinesByHallId } from '../../services/productionLinesService'
@@ -45,7 +46,6 @@ import { formatRelativeTime, shortHallPillName } from '../live_dashboard/operati
 import IncidentDetailDrawer, { parseIncidentDisplay } from './IncidentDetailDrawer'
 import '../live_dashboard/operations/operations-dashboard.css'
 
-const THEME_STORAGE_KEY = 'sf-operations-theme'
 const PAGE_SIZE = 15
 
 const RANGE_OPTIONS: { value: IncidentRange; label: string; dropdownLabel: string }[] = [
@@ -95,10 +95,7 @@ export default function IncidentHistoryPage() {
     const navigation = useContext(NavigationContext)
     const isSuperAdmin = user?.role === 'SuperAdmin'
 
-    const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-        const stored = localStorage.getItem(THEME_STORAGE_KEY)
-        return stored === 'dark' ? 'dark' : 'light'
-    })
+    const { theme, toggleTheme } = useTheme()
 
     const [range, setRange] = useState<IncidentRange>('7d')
     const [statusFilter, setStatusFilter] = useState<IncidentStatusFilter>('All')
@@ -135,14 +132,6 @@ export default function IncidentHistoryPage() {
         setToast(message)
         if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
         toastTimerRef.current = window.setTimeout(() => setToast(null), 3500)
-    }
-
-    const toggleTheme = () => {
-        setTheme(prev => {
-            const next = prev === 'light' ? 'dark' : 'light'
-            localStorage.setItem(THEME_STORAGE_KEY, next)
-            return next
-        })
     }
 
     // Keep relative timestamps fresh
@@ -1363,7 +1352,7 @@ export default function IncidentHistoryPage() {
                             aria-modal="true"
                             aria-labelledby="all-archive-title"
                             onClick={e => e.stopPropagation()}
-                            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden"
+                            className="sf-dark-compat bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden"
                         >
                             <div className="px-6 py-4 border-b border-slate-100 flex items-start justify-between gap-3">
                                 <div className="flex items-center gap-3">

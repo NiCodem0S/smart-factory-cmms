@@ -12,6 +12,7 @@ import {
 import { useAuth } from '../../../context/AuthContext'
 import { useFactory } from '../../../context/FactoryContext'
 import { NavigationContext } from '../../../context/NavigationContext'
+import { useTheme } from '../../../context/ThemeContext'
 import { useLiveDashboard } from '../../../hooks/useLiveDashboard'
 import {
     dispatchDashboardWorkOrder,
@@ -33,8 +34,6 @@ import {
 import StressRadarExplorer from './StressRadarExplorer'
 import '../../live_dashboard/operations/operations-dashboard.css'
 
-const THEME_STORAGE_KEY = 'sf-operations-theme'
-
 export default function MachineFleetPage() {
     const { user } = useAuth()
     const { halls, selectedHallId, setSelectedHallId, isLoadingHalls } = useFactory()
@@ -45,10 +44,7 @@ export default function MachineFleetPage() {
 
     const { data, loading, refreshing, error, refresh, connectionStatus } = useLiveDashboard()
 
-    const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-        const stored = localStorage.getItem(THEME_STORAGE_KEY)
-        return stored === 'dark' ? 'dark' : 'light'
-    })
+    const { theme, toggleTheme } = useTheme()
 
     const [statusFilter, setStatusFilter] = useState<MachineStatus | 'All'>('All')
     const [selectedMachineId, setSelectedMachineId] = useState<string | null>(null)
@@ -59,6 +55,7 @@ export default function MachineFleetPage() {
     const [now, setNow] = useState<number>(() => Date.now())
     const [toast, setToast] = useState<string | null>(null)
     const [tempHistoryByMachine, setTempHistoryByMachine] = useState<Record<string, number[]>>({})
+    const lastTempStampRef = useRef<Record<string, string>>({})
 
     const toastTimerRef = useRef<number | null>(null)
 
@@ -66,14 +63,6 @@ export default function MachineFleetPage() {
         setToast(message)
         if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
         toastTimerRef.current = window.setTimeout(() => setToast(null), 3600)
-    }
-
-    const toggleTheme = () => {
-        setTheme(prev => {
-            const next = prev === 'light' ? 'dark' : 'light'
-            localStorage.setItem(THEME_STORAGE_KEY, next)
-            return next
-        })
     }
 
     // Keep relative timestamps ticking smoothly
@@ -98,26 +87,38 @@ export default function MachineFleetPage() {
     const workOrders = data?.workOrders ?? []
     const thresholds = data?.thresholds ?? []
 
-    // Accumulate rolling live temperature sparklines per machine from real SignalR updates
-    const snapshotStamp = data?.generatedAtUtc ?? null
+    // Seed sparklines from recent persisted telemetry and append each genuine live SignalR/HTTP sample
     useEffect(() => {
         if (!machines.length) return
         setTempHistoryByMachine(prev => {
             let changed = false
             const next: Record<string, number[]> = { ...prev }
             for (const m of machines) {
-                const temp = m.latestTelemetry?.temperature
-                if (temp === null || temp === undefined || !Number.isFinite(temp)) continue
-                const existing = prev[m.id] ?? []
-                const last = existing[existing.length - 1]
-                if (last === undefined || Math.abs(last - temp) >= 0.05 || existing.length < 2) {
-                    next[m.id] = [...existing, temp].slice(-14)
+                const seeded = (m.recentTemperatures ?? []).filter(v => Number.isFinite(v))
+                let series = prev[m.id] ?? []
+
+                if (series.length < 2 && seeded.length > series.length) {
+                    series = seeded.slice(-16)
+                    next[m.id] = series
                     changed = true
+                }
+
+                const tel = m.latestTelemetry
+                const temp = tel?.temperature
+                const stamp = tel?.timestampUtc
+                if (temp === null || temp === undefined || !Number.isFinite(temp) || !stamp) continue
+
+                if (lastTempStampRef.current[m.id] !== stamp) {
+                    lastTempStampRef.current[m.id] = stamp
+                    if (series.length === 0 || series[series.length - 1] !== temp || series.length < 16) {
+                        next[m.id] = [...series, temp].slice(-16)
+                        changed = true
+                    }
                 }
             }
             return changed ? next : prev
         })
-    }, [machines, snapshotStamp])
+    }, [machines])
 
     const activeMachine = useMemo(() => {
         if (!machines.length) return null

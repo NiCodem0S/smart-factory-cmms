@@ -16,47 +16,50 @@ import ProductionLineDetailsPage from './components/production_lines/ProductionL
 import ProductionLinesMockupV2 from './components/production_lines/ProductionLinesMockupV2'
 import FactoryProvider from './context/FactoryContext'
 import { AuthProvider } from './context/AuthContext'
+import { ThemeProvider } from './context/ThemeContext'
 import { ProtectedRoute } from './components/auth/ProtectedRoute'
 import { AuthPage } from './components/auth/AuthPage'
 
 function App() {
 	return (
-		<BrowserRouter>
-			<AuthProvider>
-				<Routes>
-					<Route path="/login" element={<AuthPage />} />
-					<Route
-						path="/*"
-						element={
-							<ProtectedRoute>
-								<FactoryProvider>
-									<AppLayout>
-										<Routes>
-											<Route path="/" element={<Navigate to="/dashboard" replace />} />
-											<Route path="/machines" element={<MachineFleetPage />} />
-											<Route path="/machines/:id" element={<MachineDetails />} />
-											<Route path="/simulation" element={<SimulationPage />} />
-											<Route path="/incidents" element={<IncidentHistoryPage />} />
-											<Route path="/maintenance" element={<MaintenancePage />} />
-											<Route path="/analytics" element={<AnalyticsPage />} />
-											<Route path="/planning" element={<ProductsShiftsPage />} />
-											<Route path="/team" element={<TeamAccessPage />} />
-											<Route path="/settings" element={<SettingsPage />} />
-											<Route path="/dashboard" element={<OperationsDashboard />} />
-											<Route path="/dashboard/backup" element={<FactoryDashboard />} />
-											<Route path="/production" element={<ProductionLines />} />
-											<Route path="/production/:id" element={<ProductionLineDetailsPage />} />
-											<Route path="/production1" element={<ProductionLinesMockupV2 />} />
-											<Route path="*" element={<Navigate to="/dashboard" replace />} />
-										</Routes>
-									</AppLayout>
-								</FactoryProvider>
-							</ProtectedRoute>
-						}
-					/>
-				</Routes>
-			</AuthProvider>
-		</BrowserRouter>
+		<ThemeProvider>
+			<BrowserRouter>
+				<AuthProvider>
+					<Routes>
+						<Route path="/login" element={<AuthPage />} />
+						<Route
+							path="/*"
+							element={
+								<ProtectedRoute>
+									<FactoryProvider>
+										<AppLayout>
+											<Routes>
+												<Route path="/" element={<Navigate to="/dashboard" replace />} />
+												<Route path="/machines" element={<MachineFleetPage />} />
+												<Route path="/machines/:id" element={<MachineDetails />} />
+												<Route path="/simulation" element={<SimulationPage />} />
+												<Route path="/incidents" element={<IncidentHistoryPage />} />
+												<Route path="/maintenance" element={<MaintenancePage />} />
+												<Route path="/analytics" element={<AnalyticsPage />} />
+												<Route path="/planning" element={<ProductsShiftsPage />} />
+												<Route path="/team" element={<TeamAccessPage />} />
+												<Route path="/settings" element={<SettingsPage />} />
+												<Route path="/dashboard" element={<OperationsDashboard />} />
+												<Route path="/dashboard/backup" element={<FactoryDashboard />} />
+												<Route path="/production" element={<ProductionLines />} />
+												<Route path="/production/:id" element={<ProductionLineDetailsPage />} />
+												<Route path="/production1" element={<ProductionLinesMockupV2 />} />
+												<Route path="*" element={<Navigate to="/dashboard" replace />} />
+											</Routes>
+										</AppLayout>
+									</FactoryProvider>
+								</ProtectedRoute>
+							}
+						/>
+					</Routes>
+				</AuthProvider>
+			</BrowserRouter>
+		</ThemeProvider>
 	)
 }
 

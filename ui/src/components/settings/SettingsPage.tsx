@@ -31,6 +31,7 @@ import {
 import { useAuth } from '../../context/AuthContext'
 import { useFactory } from '../../context/FactoryContext'
 import { NavigationContext } from '../../context/NavigationContext'
+import { useTheme } from '../../context/ThemeContext'
 import {
     changeOwnPassword,
     createSettingsHall,
@@ -56,8 +57,6 @@ import type {
 } from '../../types/settings'
 import { shortHallPillName } from '../live_dashboard/operations/operationsHelpers'
 import '../live_dashboard/operations/operations-dashboard.css'
-
-const THEME_STORAGE_KEY = 'sf-operations-theme'
 
 type SettingsTab = 'profile' | 'security' | 'plant' | 'halls' | 'telemetry'
 
@@ -169,9 +168,7 @@ export default function SettingsPage() {
     const isSuperAdmin = user?.role === 'SuperAdmin'
     const isAdmin = isSuperAdmin || user?.role === 'HallAdmin'
 
-    const [theme, setTheme] = useState<'light' | 'dark'>(() =>
-        localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light',
-    )
+    const { theme, setTheme } = useTheme()
 
     const resolvedTab = useMemo<SettingsTab>(() => {
         const param = searchParams.get('tab') as SettingsTab | null
@@ -267,8 +264,6 @@ export default function SettingsPage() {
 
     const applyTheme = (next: 'light' | 'dark') => {
         setTheme(next)
-        localStorage.setItem(THEME_STORAGE_KEY, next)
-        window.dispatchEvent(new Event('sf-theme-change'))
     }
 
     const loadSettings = useCallback(async (signal?: AbortSignal, silent = false) => {

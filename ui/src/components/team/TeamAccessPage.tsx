@@ -29,6 +29,7 @@ import {
 import { useAuth } from '../../context/AuthContext'
 import { useFactory } from '../../context/FactoryContext'
 import { NavigationContext } from '../../context/NavigationContext'
+import { useTheme } from '../../context/ThemeContext'
 import {
     createTeamUser,
     fetchTeamOverview,
@@ -41,7 +42,7 @@ import Select from '../common/Select'
 import { shortHallPillName } from '../live_dashboard/operations/operationsHelpers'
 import '../live_dashboard/operations/operations-dashboard.css'
 
-const THEME_STORAGE_KEY = 'sf-operations-theme'
+const PRIMARY_DEMO_ADMIN_EMAIL = 'admin@smartfactory.com'
 
 interface RoleMeta {
     role: TeamRole
@@ -170,9 +171,7 @@ export default function TeamAccessPage() {
     const isSuperAdmin = user?.role === 'SuperAdmin'
     const isAdmin = isSuperAdmin || user?.role === 'HallAdmin'
 
-    const [theme, setTheme] = useState<'light' | 'dark'>(() =>
-        localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light',
-    )
+    const { theme, toggleTheme } = useTheme()
     const [roleFilter, setRoleFilter] = useState<TeamRole | 'All'>('All')
     const [search, setSearch] = useState('')
     const [data, setData] = useState<TeamOverview | null>(null)
@@ -210,14 +209,6 @@ export default function TeamAccessPage() {
         setToast(msg)
         if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
         toastTimerRef.current = window.setTimeout(() => setToast(null), 3500)
-    }
-
-    const toggleTheme = () => {
-        setTheme(prev => {
-            const next = prev === 'light' ? 'dark' : 'light'
-            localStorage.setItem(THEME_STORAGE_KEY, next)
-            return next
-        })
     }
 
     useEffect(() => () => {
@@ -349,19 +340,30 @@ export default function TeamAccessPage() {
     ])
 
     const isDemoLocked = Boolean(user?.demoModeEnabled && !user?.isDemoOwner)
+    const isProtectedDemoAdmin = Boolean(
+        isDemoLocked &&
+            selectedMember &&
+            selectedMember.email.toLowerCase() === PRIMARY_DEMO_ADMIN_EMAIL,
+    )
     const canEditSelected = !isDemoLocked && (selectedMember
         ? isSuperAdmin
             ? true
             : selectedMember.role === 'Technician' && !selectedMember.isCurrentUser
         : false)
+    const canEditRoleScope = Boolean(
+        selectedMember &&
+            isSuperAdmin &&
+            !selectedMember.isCurrentUser &&
+            !isProtectedDemoAdmin,
+    )
 
     const effectiveDraftHallId = draftRole === 'SuperAdmin' ? null : draftHallId || null
     const isDirty = Boolean(
         selectedMember &&
-            canEditSelected &&
-            (draftName.trim() !== selectedMember.fullName ||
-                draftRole !== selectedMember.role ||
-                effectiveDraftHallId !== selectedMember.factoryHallId),
+            ((canEditSelected && draftName.trim() !== selectedMember.fullName) ||
+                (canEditRoleScope &&
+                    (draftRole !== selectedMember.role ||
+                        effectiveDraftHallId !== selectedMember.factoryHallId))),
     )
 
     const resetDraft = () => {
@@ -372,25 +374,27 @@ export default function TeamAccessPage() {
     }
 
     const handleSaveInspector = async () => {
-        if (!selectedMember || !canEditSelected || !isDirty) return
-        const trimmedName = draftName.trim()
-        if (trimmedName.length < 2) {
+        if (!selectedMember || (!canEditSelected && !canEditRoleScope) || !isDirty) return
+        const nextName = canEditSelected ? draftName.trim() : selectedMember.fullName
+        const nextRole = canEditRoleScope ? draftRole : selectedMember.role
+        const nextHallId = canEditRoleScope ? effectiveDraftHallId : selectedMember.factoryHallId
+        if (nextName.length < 2) {
             showToast('Full name must be at least 2 characters.')
             return
         }
         setSavingInspector(true)
         try {
             await updateTeamUser(selectedMember.id, {
-                fullName: trimmedName,
-                role: draftRole,
-                factoryHallId: effectiveDraftHallId,
+                fullName: nextName,
+                role: nextRole,
+                factoryHallId: nextHallId,
                 isActive: selectedMember.isActive,
             })
             const securityNote =
-                draftRole !== selectedMember.role || effectiveDraftHallId !== selectedMember.factoryHallId
+                nextRole !== selectedMember.role || nextHallId !== selectedMember.factoryHallId
                     ? ' (active sessions revoked)'
                     : ''
-            showToast(`Updated clearance for ${trimmedName}${securityNote}`)
+            showToast(`Updated clearance for ${nextName}${securityNote}`)
             await loadTeam(undefined, true)
         } catch (err) {
             showToast(simulationError(err))
@@ -489,7 +493,7 @@ export default function TeamAccessPage() {
     const showHallPills = isSuperAdmin && halls.length > 0 && halls.length <= 3
 
     const activePreviewMeta = selectedMember
-        ? ROLE_META[canEditSelected ? draftRole : selectedMember.role]
+        ? ROLE_META[canEditRoleScope ? draftRole : selectedMember.role]
         : ROLE_META.Technician
 
     if (!isAdmin) {
@@ -1061,9 +1065,15 @@ export default function TeamAccessPage() {
                                                 Clearance Level
                                             </h3>
                                             <p className="text-xs mt-0.5" style={{ color: 'var(--sf-muted)' }}>
-                                                {canEditSelected
-                                                    ? 'Select a role to preview permission changes live below — saving revokes stale sessions.'
-                                                    : 'Read-only view · Super Admin clearance is required to modify this account.'}
+                                                {canEditRoleScope
+                                                    ? isDemoLocked
+                                                        ? 'Select a role to preview permission changes live below — saving revokes stale sessions and resets automatically on demo reset.'
+                                                        : 'Select a role to preview permission changes live below — saving revokes stale sessions.'
+                                                    : isProtectedDemoAdmin
+                                                      ? 'Protected primary demo account · David Martinez cannot be demoted in public demo mode.'
+                                                      : selectedMember.isCurrentUser
+                                                        ? 'Anti-lockout · You cannot change the role of your own active account.'
+                                                        : 'Read-only view · Super Admin clearance is required to modify this account.'}
                                             </p>
                                         </div>
 
@@ -1100,9 +1110,9 @@ export default function TeamAccessPage() {
                                         {(['SuperAdmin', 'HallAdmin', 'Technician'] as const).map((tier, tierIdx) => {
                                             const meta = ROLE_META[tier]
                                             const TierIcon = meta.icon
-                                            const selected = (canEditSelected ? draftRole : selectedMember.role) === tier
+                                            const selected = (canEditRoleScope ? draftRole : selectedMember.role) === tier
                                             const tierLocked =
-                                                !canEditSelected || (!isSuperAdmin && tier !== 'Technician')
+                                                !canEditRoleScope || (!isSuperAdmin && tier !== 'Technician')
                                             return (
                                                 <button
                                                     key={tier}
@@ -1179,7 +1189,7 @@ export default function TeamAccessPage() {
                                             >
                                                 Assigned Factory Hall
                                             </label>
-                                            {(canEditSelected ? draftRole : selectedMember.role) === 'SuperAdmin' ? (
+                                            {(canEditRoleScope ? draftRole : selectedMember.role) === 'SuperAdmin' ? (
                                                 <div
                                                     className="px-3 py-2 rounded-lg border text-xs font-semibold flex items-center gap-2"
                                                     style={{
@@ -1194,8 +1204,8 @@ export default function TeamAccessPage() {
                                             ) : (
                                                 <div className="flex flex-wrap gap-1.5">
                                                     {halls.map(h => {
-                                                        const active = (canEditSelected ? draftHallId : selectedMember.factoryHallId) === h.id
-                                                        const hallLocked = !canEditSelected || !isSuperAdmin
+                                                        const active = (canEditRoleScope ? draftHallId : selectedMember.factoryHallId) === h.id
+                                                        const hallLocked = !canEditRoleScope || !isSuperAdmin
                                                         return (
                                                             <button
                                                                 key={h.id}
@@ -1234,7 +1244,7 @@ export default function TeamAccessPage() {
                                         <h3 className="text-[11px] font-extrabold uppercase tracking-widest" style={{ color: 'var(--sf-muted)' }}>
                                             Live Permission Matrix
                                         </h3>
-                                        {canEditSelected && draftRole !== selectedMember.role ? (
+                                        {canEditRoleScope && draftRole !== selectedMember.role ? (
                                             <span
                                                 className="text-[11px] font-bold px-2 py-0.5 rounded-full"
                                                 style={{
@@ -1259,7 +1269,7 @@ export default function TeamAccessPage() {
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-2.5">
                                         {CAPABILITIES.map(cap => {
                                             const currentHas = selectedMember.isActive && cap.allowed.includes(selectedMember.role)
-                                            const previewRole = canEditSelected ? draftRole : selectedMember.role
+                                            const previewRole = canEditRoleScope ? draftRole : selectedMember.role
                                             const nextHas = selectedMember.isActive && cap.allowed.includes(previewRole)
                                             const gained = !currentHas && nextHas
                                             const revoked = currentHas && !nextHas

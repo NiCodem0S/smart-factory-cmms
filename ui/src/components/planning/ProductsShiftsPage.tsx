@@ -22,6 +22,7 @@ import {
 import { useAuth } from '../../context/AuthContext'
 import { useFactory } from '../../context/FactoryContext'
 import { NavigationContext } from '../../context/NavigationContext'
+import { useTheme } from '../../context/ThemeContext'
 import {
     createProduct,
     createShift,
@@ -37,7 +38,6 @@ import Select from '../common/Select'
 import { shortHallName, shortHallPillName } from '../live_dashboard/operations/operationsHelpers'
 import '../live_dashboard/operations/operations-dashboard.css'
 
-const THEME_STORAGE_KEY = 'sf-operations-theme'
 const SHIFT_COLORS = ['#3b82f6', '#f59e0b', '#8b5cf6', '#10b981', '#ec4899']
 
 function timeToMinutes(hhmm: string): number {
@@ -66,9 +66,7 @@ export default function ProductsShiftsPage() {
     const isSuperAdmin = user?.role === 'SuperAdmin'
     const canManageProducts = isSuperAdmin || user?.role === 'HallAdmin'
 
-    const [theme, setTheme] = useState<'light' | 'dark'>(() =>
-        localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light',
-    )
+    const { theme, toggleTheme } = useTheme()
     const [data, setData] = useState<PlanningOverview | null>(null)
     const [loading, setLoading] = useState(true)
     const [refreshing, setRefreshing] = useState(false)
@@ -98,14 +96,6 @@ export default function ProductsShiftsPage() {
         setToast(msg)
         if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
         toastTimerRef.current = window.setTimeout(() => setToast(null), 3500)
-    }
-
-    const toggleTheme = () => {
-        setTheme(prev => {
-            const next = prev === 'light' ? 'dark' : 'light'
-            localStorage.setItem(THEME_STORAGE_KEY, next)
-            return next
-        })
     }
 
     useEffect(() => () => { if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current) }, [])
@@ -781,7 +771,7 @@ export default function ProductsShiftsPage() {
                         <form
                             onSubmit={e => void handleSaveProduct(e)}
                             onClick={e => e.stopPropagation()}
-                            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden"
+                            className="sf-dark-compat bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden"
                         >
                             <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
                                 <h2 className="text-sm font-bold text-slate-800">
@@ -847,7 +837,7 @@ export default function ProductsShiftsPage() {
                         <form
                             onSubmit={e => void handleSaveShift(e)}
                             onClick={e => e.stopPropagation()}
-                            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden"
+                            className="sf-dark-compat bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden"
                         >
                             <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
                                 <h2 className="text-sm font-bold text-slate-800">

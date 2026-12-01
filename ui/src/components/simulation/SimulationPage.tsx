@@ -23,9 +23,10 @@ import type { SimulationList } from '../../types/simulation'
 import { SimulationLiveCard } from './SimulationLiveCard'
 import SimulationProfileEditor from './SimulationProfileEditor'
 import SimulationAutomationControl from './SimulationAutomationControl'
+import FactoryPresetBar from './FactoryPresetBar'
 
 export default function SimulationPage() {
-    const { selectedHallId } = useFactory()
+    const { halls, selectedHallId } = useFactory()
     const { user } = useAuth()
     const [params, setParams] = useSearchParams()
     const [data, setData] = useState<SimulationList | null>(null)
@@ -110,7 +111,7 @@ export default function SimulationPage() {
           ]
         : []
     return (
-        <div className="flex h-full flex-col overflow-hidden bg-slate-50">
+        <div className="sf-dark-compat flex h-full flex-col overflow-hidden bg-slate-50">
             <Header
                 leftContent={
                     <div className="flex items-center gap-3">
@@ -174,6 +175,19 @@ export default function SimulationPage() {
                                 {data.lastHistoryError && `History persistence: ${data.lastHistoryError}`}
                             </p>
                         )}
+                        <FactoryPresetBar
+                            machines={machines}
+                            lines={data.automation?.lines ?? []}
+                            selectedHallId={user?.role === 'SuperAdmin' ? selectedHallId : user?.factoryHallId ?? null}
+                            scopeLabel={
+                                user?.role === 'SuperAdmin'
+                                    ? selectedHallId
+                                        ? halls.find(h => h.id === selectedHallId)?.name ?? 'Selected hall'
+                                        : 'All Factory Halls'
+                                    : halls.find(h => h.id === user?.factoryHallId)?.name ?? 'Assigned hall'
+                            }
+                            onChange={() => void refresh()}
+                        />
                         {data.automation && (
                             <SimulationAutomationControl
                                 automation={data.automation}

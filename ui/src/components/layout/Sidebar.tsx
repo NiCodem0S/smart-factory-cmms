@@ -2,6 +2,7 @@ import { X, LayoutDashboard, Factory, Cpu, AlertTriangle, Wrench, BarChart3, Zap
 import { useEffect, useRef } from 'react'
 import { NavLink, Link } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
+import { useTheme } from '../../context/ThemeContext'
 
 interface SidebarProps {
     isOpen: boolean;
@@ -10,6 +11,8 @@ interface SidebarProps {
 
 export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
     const { user, logout } = useAuth();
+    const { theme } = useTheme();
+    const isDark = theme === 'dark';
     const close = () => setIsOpen(false);
     const closeButton = useRef<HTMLButtonElement>(null);
 
@@ -50,13 +53,19 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
             <aside id="app-sidebar" onKeyDown={event => {
                 if (isOpen && event.key === 'Escape') close();
             }} className={`
-                fixed inset-y-0 left-0 z-120 w-64 bg-slate-900 text-slate-300 flex flex-col
+                fixed inset-y-0 left-0 z-120 w-64 text-slate-300 flex flex-col border-r
                 transform transition-transform duration-300 ease-in-out
                 ${isOpen ? "translate-x-0" : "invisible -translate-x-full"}
                 md:visible md:relative md:z-30 md:translate-x-0 shrink-0
-            `}>
+            `} style={{
+                background: isDark ? '#0d0f14' : '#0f172a',
+                borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#1e293b',
+            }}>
                 {/* Logo & Brand Header */}
-                <div className="h-16 flex items-center justify-between px-6 border-b border-slate-800 shrink-0">
+                <div
+                    className="h-16 flex items-center justify-between px-6 border-b shrink-0"
+                    style={{ borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#1e293b' }}
+                >
                     <Link to="/dashboard" onClick={close} className="flex items-center gap-2.5 ">
                         <img src="/logo.png" alt="Smart Factory Logo" className="w-[33px] h-[33px] object-contain" />
                         <span className="text-[19px] font-bold text-white tracking-wider">
@@ -219,7 +228,13 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
                 </nav>
 
                 {/* User Profile Footer & Logout */}
-                <div className="p-3.5 bg-slate-950 border-t border-slate-800 text-sm shrink-0 flex items-center justify-between gap-2">
+                <div
+                    className="p-3.5 border-t text-sm shrink-0 flex items-center justify-between gap-2"
+                    style={{
+                        background: isDark ? '#090a0d' : '#020617',
+                        borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#1e293b',
+                    }}
+                >
                     <div className="flex items-center gap-2.5 min-w-0">
                         <div className="w-8 h-8 rounded-lg bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-xs text-blue-400 font-bold shrink-0">
                             {getInitials(user?.fullName || '')}

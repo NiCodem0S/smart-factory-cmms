@@ -140,7 +140,7 @@ export default function CreateWorkOrderModal({
             onClick={onClose}
         >
             <div
-                className="bg-white rounded-2xl shadow-2xl w-full max-w-xl overflow-hidden border border-slate-200"
+                className="sf-dark-compat bg-white rounded-2xl shadow-2xl w-full max-w-xl overflow-hidden border border-slate-200"
                 onClick={e => e.stopPropagation()}
             >
                 {/* Header */}

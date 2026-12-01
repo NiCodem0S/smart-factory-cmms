@@ -385,7 +385,7 @@ export default function AddMachineModal({ isOpen, onClose, onSuccess, initialDat
 
     return ReactDOM.createPortal(
         <div className="fixed inset-0 bg-gray-900/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-            <div className="bg-white p-6 rounded-xl shadow-xl w-full max-w-3xl space-y-5 max-h-[90vh] overflow-y-auto">
+            <div className="sf-dark-compat bg-white p-6 rounded-xl shadow-xl w-full max-w-3xl space-y-5 max-h-[90vh] overflow-y-auto">
                 {/* Post-create IoT Device Connection Setup Screen */}
                 {createdDeviceSetup ? (
                     <div className="space-y-5">
@@ -1142,7 +1142,7 @@ export default function AddMachineModal({ isOpen, onClose, onSuccess, initialDat
             {/* Sub-Modal / Popover for Icon Selection */}
             {isIconPickerOpen && (
                 <div className="fixed inset-0 bg-black/40 z-60 flex items-center justify-center p-4">
-                    <div className="bg-white rounded-xl shadow-2xl p-5 w-full max-w-lg space-y-4 max-h-[80vh] overflow-y-auto">
+                    <div className="sf-dark-compat bg-white rounded-xl shadow-2xl p-5 w-full max-w-lg space-y-4 max-h-[80vh] overflow-y-auto">
                         <div className="flex justify-between items-center border-b border-slate-100 pb-3">
                             <div>
                                 <h3 className="text-base font-bold text-slate-800">Select Machine Icon</h3>

@@ -27,6 +27,7 @@ import {
 import { useAuth } from '../../context/AuthContext'
 import { useFactory } from '../../context/FactoryContext'
 import { NavigationContext } from '../../context/NavigationContext'
+import { useTheme } from '../../context/ThemeContext'
 import { downloadAnalyticsCsv, fetchAnalyticsOverview } from '../../services/analyticsService'
 import { dispatchDashboardWorkOrder } from '../../services/dashboardService'
 import { fetchPredictiveHealth, recalculatePredictiveHealth } from '../../services/predictiveService'
@@ -46,8 +47,6 @@ import type {
 import Select from '../common/Select'
 import { shortHallName, shortHallPillName } from '../live_dashboard/operations/operationsHelpers'
 import '../live_dashboard/operations/operations-dashboard.css'
-
-const THEME_STORAGE_KEY = 'sf-operations-theme'
 
 const RANGE_OPTIONS: { value: AnalyticsRange; label: string }[] = [
     { value: '7d', label: '7d' },
@@ -780,10 +779,7 @@ export default function AnalyticsPage() {
     const navigation = useContext(NavigationContext)
     const isSuperAdmin = user?.role === 'SuperAdmin'
 
-    const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-        const stored = localStorage.getItem(THEME_STORAGE_KEY)
-        return stored === 'dark' ? 'dark' : 'light'
-    })
+    const { theme, toggleTheme } = useTheme()
 
     const [range, setRange] = useState<AnalyticsRange>('30d')
     const [primaryMode, setPrimaryMode] = useState<'energy' | 'produced'>('energy')
@@ -816,14 +812,6 @@ export default function AnalyticsPage() {
         setToast(message)
         if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
         toastTimerRef.current = window.setTimeout(() => setToast(null), 3500)
-    }
-
-    const toggleTheme = () => {
-        setTheme(prev => {
-            const next = prev === 'light' ? 'dark' : 'light'
-            localStorage.setItem(THEME_STORAGE_KEY, next)
-            return next
-        })
     }
 
     useEffect(() => {

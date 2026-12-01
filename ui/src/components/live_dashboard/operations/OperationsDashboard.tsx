@@ -12,6 +12,7 @@ import {
 import { useAuth } from '../../../context/AuthContext'
 import { useFactory } from '../../../context/FactoryContext'
 import { NavigationContext } from '../../../context/NavigationContext'
+import { useTheme } from '../../../context/ThemeContext'
 import { useLiveDashboard } from '../../../hooks/useLiveDashboard'
 import {
     dispatchDashboardWorkOrder,
@@ -36,7 +37,6 @@ import OperationsSidebarDock, { type OperationsDockTab } from './OperationsSideb
 import OperationsLabFab, { type DockLayoutVariant } from './OperationsLabFab'
 import './operations-dashboard.css'
 
-const THEME_STORAGE_KEY = 'sf-operations-theme'
 const LAYOUT_STORAGE_KEY = 'sf-operations-layout'
 
 export default function OperationsDashboard() {
@@ -51,10 +51,7 @@ export default function OperationsDashboard() {
     const [isPaused, setIsPaused] = useState(false)
     const { data, loading, refreshing, error, refresh, connectionStatus } = useLiveDashboard({ paused: isPaused })
 
-    const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-        const stored = localStorage.getItem(THEME_STORAGE_KEY)
-        return stored === 'dark' ? 'dark' : 'light'
-    })
+    const { theme, toggleTheme } = useTheme()
 
     const [layoutVariant, setLayoutVariantState] = useState<DockLayoutVariant>(() => {
         const qp = searchParams.get('layout')
@@ -82,14 +79,6 @@ export default function OperationsDashboard() {
         setToast(message)
         if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
         toastTimerRef.current = window.setTimeout(() => setToast(null), 3600)
-    }
-
-    const toggleTheme = () => {
-        setTheme(prev => {
-            const next = prev === 'light' ? 'dark' : 'light'
-            localStorage.setItem(THEME_STORAGE_KEY, next)
-            return next
-        })
     }
 
     const setLayoutVariant = (next: DockLayoutVariant) => {

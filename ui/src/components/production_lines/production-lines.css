@@ -43,6 +43,59 @@
     }
 }
 
+:root[data-theme='dark'] .conveyor-halted {
+    background-image: repeating-linear-gradient(
+        -45deg,
+        transparent,
+        transparent 10px,
+        rgba(255, 255, 255, 0.06) 10px,
+        rgba(255, 255, 255, 0.06) 20px
+    );
+    background-color: rgba(255, 100, 124, 0.22);
+    animation: pulse-danger-dark 2s ease-in-out infinite;
+}
+
+@keyframes pulse-danger-dark {
+    0% {
+        background-color: rgba(255, 100, 124, 0.22);
+    }
+    50% {
+        background-color: rgba(255, 100, 124, 0.52);
+        box-shadow: 0 0 16px rgba(255, 100, 124, 0.35);
+    }
+    100% {
+        background-color: rgba(255, 100, 124, 0.22);
+    }
+}
+
+:root[data-theme='dark'] .conveyor-belt {
+    background-image: repeating-linear-gradient(
+        -45deg,
+        transparent,
+        transparent 10px,
+        rgba(0, 0, 0, 0.28) 10px,
+        rgba(0, 0, 0, 0.28) 20px
+    );
+}
+
+:root[data-theme='dark'] .conveyor-halted {
+    background-color: rgba(255, 100, 124, 0.22);
+    animation: pulse-danger-dark 2s ease-in-out infinite;
+}
+
+@keyframes pulse-danger-dark {
+    0% {
+        background-color: rgba(255, 100, 124, 0.2);
+    }
+    50% {
+        background-color: rgba(255, 100, 124, 0.48);
+        box-shadow: 0 0 16px rgba(255, 100, 124, 0.35);
+    }
+    100% {
+        background-color: rgba(255, 100, 124, 0.2);
+    }
+}
+
 @keyframes diamondGlow {
     0% {
         filter: drop-shadow(0 0 0px transparent);

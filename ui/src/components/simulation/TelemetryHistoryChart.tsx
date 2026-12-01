@@ -9,6 +9,7 @@ import {
     Tooltip,
     type ChartDataset,
 } from 'chart.js'
+import { useTheme } from '../../context/ThemeContext'
 import { useTelemetrySeries } from '../../hooks/useTelemetrySeries'
 import type { MachineSimState } from '../../types/simulation'
 import {
@@ -30,11 +31,14 @@ import {
 Chart.register(LineController, LineElement, PointElement, LinearScale, Tooltip, Legend)
 type Datum = { x: number; y: number | null }
 type TelemetryChart = Chart<'line', Datum[]>
-const colors = { temperature: '#ef4444', vibration: '#8b5cf6' }
+const liveColors = {
+    light: { temperature: '#ef4444', vibration: '#8b5cf6' },
+    dark: { temperature: '#ff647c', vibration: '#b692ff' },
+}
 const axisNumber = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 2 })
 const metrics = [
-    { key: 'temperature', label: 'Temperature', unit: '°C', color: '#d84645' },
-    { key: 'vibration', label: 'Vibration', unit: 'mm/s', color: '#7950cc' },
+    { key: 'temperature', label: 'Temperature', unit: '°C', color: '#d84645', darkColor: '#ff647c' },
+    { key: 'vibration', label: 'Vibration', unit: 'mm/s', color: '#7950cc', darkColor: '#b692ff' },
 ] as const
 const liveTime = new Intl.DateTimeFormat('en-GB', {
     hour: '2-digit',
@@ -62,6 +66,7 @@ function shadeRecordingGaps(
     chart: Pick<TelemetryChart, 'ctx' | 'chartArea' | 'scales'>,
     intervals: ReturnType<typeof recordedIntervals>,
     maxGap: number,
+    isDark: boolean,
 ) {
     if (!intervals.length) {
         return
@@ -75,7 +80,7 @@ function shadeRecordingGaps(
     let widest = 0
     let labelX = 0
     ctx.save()
-    ctx.fillStyle = '#f6f8fb'
+    ctx.fillStyle = isDark ? 'rgba(255, 255, 255, 0.035)' : '#f6f8fb'
     function shadeUntil(time: number) {
         if (time - previous <= maxGap) {
             return
@@ -99,7 +104,7 @@ function shadeRecordingGaps(
     shadeUntil(x.max)
     if (widest > 100) {
         ctx.font = '11px system-ui, sans-serif'
-        ctx.fillStyle = '#64748b'
+        ctx.fillStyle = isDark ? '#858d9d' : '#64748b'
         ctx.textAlign = 'center'
         ctx.fillText('No readings', labelX, area.top + 17)
     }
@@ -117,6 +122,8 @@ export default function TelemetryHistoryChart({
     tickIntervalMs?: number
     connectionStatus: string
 }) {
+    const { theme } = useTheme()
+    const isDark = theme === 'dark'
     const [window, setWindow] = useState<TelemetryWindow>('Live')
     const series = useTelemetrySeries(machineId, state, window)
     const canvas = useRef<HTMLCanvasElement>(null)
@@ -144,12 +151,15 @@ export default function TelemetryHistoryChart({
         if (!canvas.current) {
             return
         }
+        const tickColor = isDark ? '#858d9d' : '#64748b'
+        const gridColor = isDark ? 'rgba(255, 255, 255, 0.08)' : '#f1f5f9'
+        const palette = isDark ? liveColors.dark : liveColors.light
         const instance = new Chart<'line', Datum[]>(canvas.current, {
             type: 'line',
             data: {
                 datasets: [
-                    dataset('Temperature', colors.temperature, 'temperature'),
-                    dataset('Vibration', colors.vibration, 'vibration'),
+                    dataset('Temperature', palette.temperature, 'temperature'),
+                    dataset('Vibration', palette.vibration, 'vibration'),
                 ],
             },
             plugins: historical
@@ -157,7 +167,7 @@ export default function TelemetryHistoryChart({
                       {
                           id: 'recordingGaps',
                           beforeDraw: instance =>
-                              shadeRecordingGaps(instance, recording.current.intervals, recording.current.maxGap),
+                              shadeRecordingGaps(instance, recording.current.intervals, recording.current.maxGap, isDark),
                       },
                   ]
                 : [],
@@ -179,11 +189,14 @@ export default function TelemetryHistoryChart({
                             boxWidth: 9,
                             boxHeight: 9,
                             padding: 18,
-                            color: '#64748b',
+                            color: tickColor,
                             font: { size: 11, weight: 600 },
                         },
                     },
                     tooltip: {
+                        backgroundColor: isDark ? '#191c24' : 'rgba(15, 23, 42, 0.92)',
+                        borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'transparent',
+                        borderWidth: isDark ? 1 : 0,
                         callbacks: {
                             title: items =>
                                 items.length && items[0].parsed.x !== null
@@ -208,7 +221,7 @@ export default function TelemetryHistoryChart({
                             autoSkip: !historical,
                             maxTicksLimit: historical ? 8 : 5,
                             maxRotation: 0,
-                            color: '#64748b',
+                            color: tickColor,
                             font: { size: historical ? 11 : 10 },
                         },
                     },
@@ -217,11 +230,11 @@ export default function TelemetryHistoryChart({
                         position: 'left',
                         min: 20,
                         max: 100,
-                        grid: { color: '#f1f5f9' },
+                        grid: { color: gridColor },
                         border: { display: false },
                         ticks: {
                             maxTicksLimit: 9,
-                            color: '#64748b',
+                            color: tickColor,
                             font: { size: 10, family: 'monospace' },
                             callback: value => `${value}°C`,
                         },
@@ -232,10 +245,10 @@ export default function TelemetryHistoryChart({
                         min: 0,
                         max: 5,
                         grid: { drawOnChartArea: false },
-                        border: { color: '#f1f5f9' },
+                        border: { color: gridColor },
                         ticks: {
                             maxTicksLimit: 11,
-                            color: '#64748b',
+                            color: tickColor,
                             font: { size: 10, family: 'monospace' },
                             callback: value => `${Number(value).toFixed(1)} mm/s`,
                         },
@@ -248,7 +261,7 @@ export default function TelemetryHistoryChart({
             chart.current = null
             instance.destroy()
         }
-    }, [historical])
+    }, [historical, isDark])
 
     useEffect(() => {
         const instance = chart.current
@@ -268,7 +281,8 @@ export default function TelemetryHistoryChart({
             }
             return historical ? historyTimeLabel(time) : liveTime.format(time)
         }
-        metrics.forEach(({ key, color }, index) => {
+        metrics.forEach(({ key, color, darkColor }, index) => {
+            const strokeColor = isDark ? darkColor : color
             const line = instance.data.datasets[index]
             line.pointRadius = context =>
                 isolatedTelemetryPoint(data, context.dataIndex, key)
@@ -287,12 +301,12 @@ export default function TelemetryHistoryChart({
                 stepSize: range.step,
                 maxTicksLimit: 7,
                 padding: 6,
-                color,
+                color: strokeColor,
                 font: { size: 11 },
                 callback: (value: string | number) => axisNumber.format(Number(value)),
             })
-            line.borderColor = color
-            line.pointBackgroundColor = color
+            line.borderColor = strokeColor
+            line.pointBackgroundColor = strokeColor
             line.pointBorderWidth = 0
             line.tension = 0
             line.cubicInterpolationMode = 'default'
@@ -309,7 +323,7 @@ export default function TelemetryHistoryChart({
             axes.vibration!.max = Math.max(5, Math.ceil(Math.max(5, ...vibrations)))
         }
         instance.update('none')
-    }, [data, series.points, viewStart, viewEnd, historical, daily, visible, intervals, maxGap])
+    }, [data, series.points, viewStart, viewEnd, historical, daily, visible, intervals, maxGap, isDark])
 
     return (
         <section
@@ -340,7 +354,7 @@ export default function TelemetryHistoryChart({
             </div>
             {historical && (
                 <div className="mb-3 mt-5 flex flex-wrap items-center gap-x-4 gap-y-2">
-                    {metrics.map(({ key, label, unit, color }) => (
+                    {metrics.map(({ key, label, unit, color, darkColor }) => (
                         <button
                             key={key}
                             type="button"
@@ -351,7 +365,15 @@ export default function TelemetryHistoryChart({
                         >
                             <span
                                 className="h-[3px] w-4 rounded-full"
-                                style={{ backgroundColor: visible[key] ? color : '#cbd5e1' }}
+                                style={{
+                                    backgroundColor: visible[key]
+                                        ? isDark
+                                            ? darkColor
+                                            : color
+                                        : isDark
+                                          ? '#3b4252'
+                                          : '#cbd5e1',
+                                }}
                             />
                             {label} <span className="font-normal text-slate-500">{unit}</span>
                         </button>

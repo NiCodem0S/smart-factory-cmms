@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { NavigationContext } from '../../context/NavigationContext'
+import { useTheme } from '../../context/ThemeContext'
 import { useProductionLineActions } from '../../hooks/useProductionLines'
 import { fetchProductionLineDetails } from '../../services/productionLinesService'
 import { simulationError } from '../../services/simulationService'
@@ -32,8 +33,6 @@ import {
     shortHallName,
 } from '../live_dashboard/operations/operationsHelpers'
 import '../live_dashboard/operations/operations-dashboard.css'
-
-const THEME_STORAGE_KEY = 'sf-operations-theme'
 
 function formatEnergy(kwh: number): string {
     if (kwh >= 1_000) return `${(kwh / 1_000).toFixed(2)} MWh`
@@ -120,10 +119,7 @@ export default function ProductionLineDetailsPage() {
     const canManage = user?.role === 'SuperAdmin' || user?.role === 'HallAdmin'
     const { haltLine, startLine, isActionLoading, actionError, clearStatus } = useProductionLineActions()
 
-    const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-        const stored = localStorage.getItem(THEME_STORAGE_KEY)
-        return stored === 'dark' ? 'dark' : 'light'
-    })
+    const { theme, toggleTheme } = useTheme()
 
     const [range, setRange] = useState<ProductionLineDetailsRange>('7d')
     const [data, setData] = useState<ProductionLineDetails | null>(null)
@@ -142,14 +138,6 @@ export default function ProductionLineDetailsPage() {
         setToast(msg)
         if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
         toastTimerRef.current = window.setTimeout(() => setToast(null), 3500)
-    }
-
-    const toggleTheme = () => {
-        setTheme(prev => {
-            const next = prev === 'light' ? 'dark' : 'light'
-            localStorage.setItem(THEME_STORAGE_KEY, next)
-            return next
-        })
     }
 
     useEffect(() => {

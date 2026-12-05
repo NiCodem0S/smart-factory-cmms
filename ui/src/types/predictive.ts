@@ -8,6 +8,8 @@ export interface PredictiveSummary {
     lowestRulHours: number | null
     lowestRulMachineName: string | null
     lastCalculatedAtUtc: string | null
+    mlModelVersion?: string | null
+    mlModelPrAuc24h?: number | null
 }
 
 export interface PredictiveComponentRisk {
@@ -15,6 +17,8 @@ export interface PredictiveComponentRisk {
     affectedMachines: number
     avgHealthScore: number
 }
+
+export type MlInferenceStatus = 'Active' | 'WarmingUp' | 'Unavailable'
 
 export interface PredictiveMachineItem {
     machineId: string
@@ -40,6 +44,39 @@ export interface PredictiveMachineItem {
     hasOpenPredictiveWorkOrder: boolean
     openPredictiveWorkOrderId?: string | null
     calculatedAtUtc: string
+    mlFailureRisk24hPercent?: number | null
+    mlFailureRisk72hPercent?: number | null
+    mlPredictedRulHours?: number | null
+    mlPredictedFault?: string | null
+    mlDriver?: string | null
+    mlModelVersion?: string | null
+    mlStatus?: MlInferenceStatus | string | null
+    mlObservedHours?: number | null
+}
+
+export function formatMlFaultLabel(fault: string | null | undefined): string {
+    switch (fault) {
+        case 'ThermalDegradation':
+            return 'Thermal Degradation'
+        case 'BearingVibration':
+            return 'Bearing Vibration'
+        case 'MechanicalOverload':
+            return 'Mechanical Overload'
+        case 'Healthy':
+            return 'Nominal Pattern'
+        default:
+            return fault ?? 'Unknown'
+    }
+}
+
+export function formatMlRulHorizon(hours: number | null | undefined): string {
+    if (hours === null || hours === undefined) return '—'
+    if (hours >= 320) return '>14 days'
+    if (hours >= 48) {
+        const days = (hours / 24).toFixed(1).replace(/\.0$/, '')
+        return `~${days}d`
+    }
+    return `~${Math.round(hours)}h`
 }
 
 export interface PredictiveHealthOverview {

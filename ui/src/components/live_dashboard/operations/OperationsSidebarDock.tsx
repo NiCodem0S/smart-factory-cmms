@@ -1010,6 +1010,20 @@ export default function OperationsSidebarDock({
                                                 </span>
                                             </button>
                                         ))}
+                                    {machine.status !== 'Running' && (
+                                        <Link
+                                            to={`/machines/${machine.id}`}
+                                            className="col-span-2 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border text-xs font-bold transition-colors hover:opacity-90"
+                                            style={{
+                                                background: 'var(--sf-surface-2)',
+                                                borderColor: 'var(--sf-border-strong)',
+                                                color: 'var(--sf-text)',
+                                            }}
+                                        >
+                                            <span>View Details</span>
+                                            <ArrowUpRight className="w-3.5 h-3.5" />
+                                        </Link>
+                                    )}
                                 </div>
                             </div>
                         </>

@@ -1,17 +1,22 @@
 import { Link } from 'react-router-dom'
 import {
   AlertTriangle,
+  Brain,
   CheckCircle2,
   Clock,
   HeartPulse,
   Loader2,
   ShieldAlert,
+  Sparkles,
   TrendingDown,
   TrendingUp,
   Wrench,
 } from 'lucide-react'
 import { useTheme } from '../../context/ThemeContext'
-import type { PredictiveMachineItem } from '../../types/predictive'
+import {
+  formatMlFaultLabel,
+  type PredictiveMachineItem,
+} from '../../types/predictive'
 import type { SimulationMachine } from '../../types/simulation'
 
 interface SimulationConditionProps {
@@ -181,7 +186,11 @@ export default function SimulationCondition({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div
               className="rounded-lg border border-slate-100 bg-slate-50/70 px-4 py-3 cursor-help"
-              title="Estimated Remaining Useful Life (RUL): projected operating time until preventive maintenance or overhaul is needed based on current health score and wear."
+              title={
+                predictive.mlStatus === 'Active' && predictive.mlPredictedRulHours != null
+                  ? 'Unified service horizon: tightened by the ONNX neural failure forecast because active degradation was detected.'
+                  : 'Estimated Remaining Useful Life (RUL): projected operating time until planned preventive overhaul based on health score and wear.'
+              }
             >
               <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 <Clock className="h-3 w-3 text-amber-500" />
@@ -230,6 +239,184 @@ export default function SimulationCondition({
           </p>
         )}
       </div>
+
+      {/* Layer 3: ONNX Deep Learning 7-Day Multi-Horizon Forecast */}
+      {predictive && (predictive.mlStatus === 'Active' || predictive.mlStatus === 'WarmingUp') && (
+        <div className="mt-5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <Brain className="h-4 w-4 text-violet-600" />
+              <span className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                AI Failure Forecast
+              </span>
+              {predictive.mlModelVersion && (
+                <span
+                  className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 font-mono text-[10px] font-bold text-violet-700"
+                  title="Multi-Task 1D-CNN + GRU ONNX model evaluated over a 168-hour (7-day) sliding telemetry window"
+                >
+                  <Sparkles className="h-2.5 w-2.5" />
+                  ONNX · {predictive.mlModelVersion}
+                </span>
+              )}
+              {predictive.mlStatus === 'Active' && predictive.mlPredictedFault && (
+                <span
+                  className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10.5px] font-bold ${
+                    (predictive.mlFailureRisk24hPercent ?? 0) >= 45
+                      ? 'border-red-200 bg-red-50 text-red-700'
+                      : (predictive.mlFailureRisk72hPercent ?? 0) >= 35 ||
+                          predictive.mlPredictedFault !== 'Healthy'
+                        ? 'border-amber-200 bg-amber-50 text-amber-700'
+                        : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                  }`}
+                >
+                  {formatMlFaultLabel(predictive.mlPredictedFault)}
+                </span>
+              )}
+            </div>
+            {predictive.mlObservedHours !== null && predictive.mlObservedHours !== undefined && (
+              <span className="font-mono text-[10.5px] font-semibold text-slate-400">
+                Window: {Math.min(168, predictive.mlObservedHours)}h / 168h
+              </span>
+            )}
+          </div>
+
+          {predictive.mlStatus === 'Active' ? (
+            <>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                {/* 24h Failure Risk */}
+                <div className="rounded-lg border border-slate-200/70 bg-white px-3.5 py-2.5">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    24h Failure Risk
+                  </div>
+                  <div
+                    className="mt-1 font-mono text-lg font-extrabold"
+                    style={{
+                      color:
+                        (predictive.mlFailureRisk24hPercent ?? 0) >= 45
+                          ? '#ef4444'
+                          : (predictive.mlFailureRisk24hPercent ?? 0) >= 20
+                            ? '#f59e0b'
+                            : '#10b981',
+                    }}
+                  >
+                    {predictive.mlFailureRisk24hPercent !== null &&
+                    predictive.mlFailureRisk24hPercent !== undefined
+                      ? `${predictive.mlFailureRisk24hPercent.toFixed(1)}%`
+                      : '—'}
+                  </div>
+                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80">
+                    <div
+                      className="h-full rounded-full transition-all duration-500"
+                      style={{
+                        width: `${Math.max(2, Math.min(100, predictive.mlFailureRisk24hPercent ?? 0))}%`,
+                        background:
+                          (predictive.mlFailureRisk24hPercent ?? 0) >= 45
+                            ? '#ef4444'
+                            : (predictive.mlFailureRisk24hPercent ?? 0) >= 20
+                              ? '#f59e0b'
+                              : '#10b981',
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {/* 72h Failure Risk */}
+                <div className="rounded-lg border border-slate-200/70 bg-white px-3.5 py-2.5">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    72h Failure Risk
+                  </div>
+                  <div
+                    className="mt-1 font-mono text-lg font-extrabold"
+                    style={{
+                      color:
+                        (predictive.mlFailureRisk72hPercent ?? 0) >= 60
+                          ? '#ef4444'
+                          : (predictive.mlFailureRisk72hPercent ?? 0) >= 35
+                            ? '#f59e0b'
+                            : '#10b981',
+                    }}
+                  >
+                    {predictive.mlFailureRisk72hPercent !== null &&
+                    predictive.mlFailureRisk72hPercent !== undefined
+                      ? `${predictive.mlFailureRisk72hPercent.toFixed(1)}%`
+                      : '—'}
+                  </div>
+                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80">
+                    <div
+                      className="h-full rounded-full transition-all duration-500"
+                      style={{
+                        width: `${Math.max(2, Math.min(100, predictive.mlFailureRisk72hPercent ?? 0))}%`,
+                        background:
+                          (predictive.mlFailureRisk72hPercent ?? 0) >= 60
+                            ? '#ef4444'
+                            : (predictive.mlFailureRisk72hPercent ?? 0) >= 35
+                              ? '#f59e0b'
+                              : '#10b981',
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {/* AI Estimated RUL / 14-Day Outlook */}
+                <div
+                  className="rounded-lg border border-slate-200/70 bg-white px-3.5 py-2.5 cursor-help"
+                  title={
+                    predictive.mlPredictedRulHours !== null &&
+                    predictive.mlPredictedRulHours !== undefined
+                      ? 'Short-term neural time-to-fault estimate (0–14d window), synchronized with Est. Time to Service above.'
+                      : 'The 7-day ONNX model detects no imminent failure pattern within its 14-day forecasting horizon. Long-term overhaul timing is shown in Est. Time to Service above.'
+                  }
+                >
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    {predictive.mlPredictedRulHours !== null &&
+                    predictive.mlPredictedRulHours !== undefined
+                      ? 'AI Time to Fault'
+                      : '14-Day Fault Outlook'}
+                  </div>
+                  {predictive.mlPredictedRulHours !== null &&
+                  predictive.mlPredictedRulHours !== undefined ? (
+                    <>
+                      <div
+                        className="mt-1 font-mono text-lg font-extrabold"
+                        style={{
+                          color:
+                            predictive.mlPredictedRulHours <= 24 ? '#ef4444' : '#f59e0b',
+                        }}
+                      >
+                        {formatServiceHorizon(predictive.mlPredictedRulHours)}
+                      </div>
+                      <div className="mt-1 text-[10px] text-slate-400">
+                        Neural forecast (0–14d)
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="mt-1 text-base font-extrabold text-emerald-600">
+                        No fault imminent
+                      </div>
+                      <div className="mt-1 text-[10px] text-slate-400">
+                        Within planned service cycle
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {predictive.mlDriver && (
+                <p className="mt-2.5 text-[11.5px] leading-snug text-slate-500">
+                  <span className="font-semibold text-slate-700">Signal driver: </span>
+                  {predictive.mlDriver}
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="text-xs text-slate-500">
+              {predictive.mlDriver ??
+                `Collecting hourly telemetry baseline (${predictive.mlObservedHours ?? 0}/6h minimum) before activating neural forecasting.`}
+            </p>
+          )}
+        </div>
+      )}
     </section>
   )
 }

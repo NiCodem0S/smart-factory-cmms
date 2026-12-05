@@ -943,5 +943,144 @@ namespace SmartFactoryCMMS.Api.Data
                 }
             }
         }
+
+        /// Backfills realistic 7-day (168h) hourly telemetry baselines for machines with sparse history
+        /// so the 7-day ONNX predictive maintenance model has immediate multi-day trends on first launch.
+        public static void EnsureSevenDayTelemetryHistory(ApplicationDbContext context)
+        {
+            var machines = context.Machines
+                .Include(m => m.SimulationProfile)
+                .Include(m => m.AlertThresholds)
+                .Where(m => m.IsActive)
+                .ToList();
+
+            if (machines.Count == 0) return;
+
+            var nowUtc = DateTime.UtcNow;
+            var currentHour = new DateTime(nowUtc.Year, nowUtc.Month, nowUtc.Day, nowUtc.Hour, 0, 0, DateTimeKind.Utc);
+            var from7d = currentHour.AddHours(-167);
+            var machineIds = machines.Select(m => m.Id).ToArray();
+
+            var existingHoursByMachine = context.TelemetryRead
+                .AsNoTracking()
+                .Where(t => t.Timestamp >= from7d && t.Timestamp <= nowUtc && machineIds.Contains(t.MachineId))
+                .GroupBy(t => new { t.MachineId, t.Timestamp.Year, t.Timestamp.Month, t.Timestamp.Day, t.Timestamp.Hour })
+                .Select(g => new { g.Key.MachineId, g.Key.Year, g.Key.Month, g.Key.Day, g.Key.Hour })
+                .ToList()
+                .GroupBy(x => x.MachineId)
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.Select(x => new DateTime(x.Year, x.Month, x.Day, x.Hour, 0, 0, DateTimeKind.Utc)).ToHashSet());
+
+            var toInsert = new List<TelemetryRead>();
+
+            foreach (var machine in machines)
+            {
+                existingHoursByMachine.TryGetValue(machine.Id, out var existingHours);
+                if (existingHours is { Count: >= 120 })
+                {
+                    continue; // Already has rich multi-day history
+                }
+
+                var normTemp = machine.SimulationProfile?.NormalTemperature ?? 60.0;
+                var baseVib = machine.SimulationProfile?.BaseVibration ?? 1.0;
+                var normPower = machine.SimulationProfile?.NormalPowerKw ?? 15.0;
+
+                if (machine.SimulationProfile is null && !string.IsNullOrWhiteSpace(machine.StaticProperties))
+                {
+                    try
+                    {
+                        using var doc = System.Text.Json.JsonDocument.Parse(machine.StaticProperties);
+                        if (doc.RootElement.TryGetProperty("NormTemp", out var tp) && tp.TryGetDouble(out var tv)) normTemp = tv;
+                        if (doc.RootElement.TryGetProperty("BaseVib", out var vp) && vp.TryGetDouble(out var vv)) baseVib = vv;
+                        if (doc.RootElement.TryGetProperty("NormPower", out var pp) && pp.TryGetDouble(out var pv)) normPower = pv;
+                    }
+                    catch { }
+                }
+
+                var tempT = machine.AlertThresholds.FirstOrDefault(t => t.MetricType == "Temperature");
+                var vibT = machine.AlertThresholds.FirstOrDefault(t => t.MetricType == "Vibration");
+                var critTemp = tempT is not null ? (double)tempT.CriticalValue : normTemp + 30.0;
+                var critVib = vibT is not null ? (double)vibT.CriticalValue : baseVib + 4.0;
+                var tempSpan = Math.Max(10.0, critTemp - normTemp);
+                var vibSpan = Math.Max(1.0, critVib - baseVib);
+
+                var isMc12 = string.Equals(machine.SerialNumber, "MC12-2022", StringComparison.OrdinalIgnoreCase);
+                var isHp14 = string.Equals(machine.SerialNumber, "HP14-2024", StringComparison.OrdinalIgnoreCase);
+                var wear = Math.Clamp(machine.TotalOperatingHours / 8000.0, 0.05, 0.85);
+                var rng = new Random(Math.Abs(machine.Id.GetHashCode()) ^ 20261205);
+
+                for (var h = 0; h < 168; h++)
+                {
+                    var hourUtc = from7d.AddHours(h);
+                    if (existingHours != null && existingHours.Contains(hourUtc))
+                    {
+                        continue;
+                    }
+
+                    // Shift diurnal factor
+                    var shiftFactor = hourUtc.Hour is >= 6 and < 22 ? 1.0 : 0.94;
+                    var deg = 0.0;
+                    if (isMc12 && h >= 124)
+                    {
+                        // Last ~44 hours: progressive thermal degradation heading toward high 24h risk
+                        var lin = (h - 124.0) / 44.0;
+                        deg = Math.Pow(Math.Clamp(lin, 0.0, 1.0), 1.6);
+                    }
+                    else if (isHp14 && h >= 104)
+                    {
+                        // Last ~64 hours: gradual bearing vibration creep (Watchlist / 72h risk)
+                        var lin = (h - 104.0) / 88.0;
+                        deg = Math.Pow(Math.Clamp(lin, 0.0, 0.78), 1.5);
+                    }
+
+                    // 3 readings per hour (at :10, :30, :50) so avg/max/std are all meaningful
+                    for (var s = 0; s < 3; s++)
+                    {
+                        var sampleTs = hourUtc.AddMinutes(10 + s * 20);
+                        if (sampleTs > nowUtc) continue;
+
+                        var tMean = normTemp + 10.0 * wear * 0.4 + (shiftFactor - 1.0) * 18.0;
+                        var vMean = baseVib * (1.0 + wear * 0.35);
+                        var pMean = normPower * (1.0 + wear * 0.06) * shiftFactor;
+                        var tJitter = 0.65;
+                        var vJitter = 0.10;
+
+                        if (isMc12 && deg > 0)
+                        {
+                            tMean += tempSpan * (0.76 * deg);
+                            tJitter = 0.8 + 1.8 * deg;
+                            pMean *= 1.0 + 0.07 * deg;
+                        }
+                        else if (isHp14 && deg > 0)
+                        {
+                            vMean += vibSpan * (0.68 * deg);
+                            vJitter = 0.12 + 0.42 * deg;
+                            tMean += tempSpan * (0.18 * deg);
+                        }
+
+                        var tVal = Math.Clamp(tMean + (rng.NextDouble() * 2.0 - 1.0) * tJitter, 20.0, critTemp - 1.2);
+                        var vVal = Math.Clamp(vMean + (rng.NextDouble() * 2.0 - 1.0) * vJitter, 0.05, critVib - 0.25);
+                        var pVal = Math.Max(0.5, pMean + (rng.NextDouble() * 2.0 - 1.0) * (normPower * 0.05));
+
+                        toInsert.Add(new TelemetryRead
+                        {
+                            Id = Guid.NewGuid(),
+                            MachineId = machine.Id,
+                            Timestamp = sampleTs,
+                            Temperature = (decimal)Math.Round(tVal, 2),
+                            Vibration = (decimal)Math.Round(vVal, 2),
+                            PowerLoadKw = (decimal)Math.Round(pVal, 2)
+                        });
+                    }
+                }
+            }
+
+            if (toInsert.Count > 0)
+            {
+                context.TelemetryRead.AddRange(toInsert);
+                context.SaveChanges();
+            }
+        }
     }
 }

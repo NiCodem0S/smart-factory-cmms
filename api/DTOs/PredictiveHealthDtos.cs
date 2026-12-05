@@ -7,7 +7,9 @@ public sealed record PredictiveSummaryDto(
     int HealthyCount,
     int? LowestRulHours,
     string? LowestRulMachineName,
-    DateTime? LastCalculatedAtUtc);
+    DateTime? LastCalculatedAtUtc,
+    string? MlModelVersion = null,
+    double? MlModelPrAuc24h = null);
 
 public sealed record PredictiveComponentRiskDto(
     string Component,
@@ -37,7 +39,15 @@ public sealed record PredictiveMachineItemDto(
     int CriticalIncidents7d,
     bool HasOpenPredictiveWorkOrder,
     DateTime CalculatedAtUtc,
-    Guid? OpenPredictiveWorkOrderId = null);
+    Guid? OpenPredictiveWorkOrderId = null,
+    double? MlFailureRisk24hPercent = null,
+    double? MlFailureRisk72hPercent = null,
+    int? MlPredictedRulHours = null,
+    string? MlPredictedFault = null,
+    string? MlDriver = null,
+    string? MlModelVersion = null,
+    string? MlStatus = null,
+    int? MlObservedHours = null);
 
 public sealed record PredictiveHealthOverviewDto(
     PredictiveSummaryDto Summary,

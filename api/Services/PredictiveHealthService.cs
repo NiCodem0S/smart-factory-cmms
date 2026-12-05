@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using SmartFactoryCMMS.Api.Data;
 using SmartFactoryCMMS.Api.DTOs;
 using SmartFactoryCMMS.Api.Helpers.Enums;
+using SmartFactoryCMMS.Api.ML;
 using SmartFactoryCMMS.Api.Models;
 
 namespace SmartFactoryCMMS.Api.Services;
@@ -12,13 +13,25 @@ namespace SmartFactoryCMMS.Api.Services;
 /// 2. Computes time-weighted exposure dose across 24h (15-min buckets) and sustained 15m (1-min buckets, >=2 min debounce),
 /// 3. Combines convex mechanical wear, exponentially time-decayed 7d incidents, 7d production scrap-rate drift, and latency,
 /// 4. Removes discontinuous Warning cliff penalties and applies asymmetric EWMA temporal smoothing with hysteresis.
-public sealed class PredictiveHealthService(ApplicationDbContext db)
+public sealed class PredictiveHealthService(
+    ApplicationDbContext db,
+    IFailurePredictionEngine? mlEngine = null)
 {
     private const double OverhaulCycleHours = 8_000.0;
     private const double EwmaMaxSnapshotAgeMinutes = 360.0;
 
     private sealed record Bucket24h(int Samples, double? AvgTemp, double? MaxTemp, double? AvgVib, double? MaxVib, double? AvgLatency);
     private sealed record Bucket15m(int Samples, double? AvgTemp, double? AvgVib);
+    private sealed record BucketHourly7d(
+        DateTime HourUtc,
+        int Samples,
+        double? AvgTemp,
+        double? MaxTemp,
+        double StdTemp,
+        double? AvgVib,
+        double? MaxVib,
+        double StdVib,
+        double? AvgPower);
 
     public async Task<PredictiveHealthOverviewDto> EvaluateAsync(
         Guid? effectiveHallId,
@@ -62,6 +75,7 @@ public sealed class PredictiveHealthService(ApplicationDbContext db)
                 ProductionLineName = m.ProductionLine != null ? m.ProductionLine.Name : null,
                 SimNormTemp = m.SimulationProfile != null ? (double?)m.SimulationProfile.NormalTemperature : null,
                 SimBaseVib = m.SimulationProfile != null ? (double?)m.SimulationProfile.BaseVibration : null,
+                SimNormPower = m.SimulationProfile != null ? (double?)m.SimulationProfile.NormalPowerKw : null,
                 SimWear = m.SimulationCheckpoint != null ? (double?)m.SimulationCheckpoint.Wear : null
             })
             .ToListAsync(ct);
@@ -158,6 +172,65 @@ public sealed class PredictiveHealthService(ApplicationDbContext db)
                     x.AvgTemp.HasValue ? (double)x.AvgTemp.Value : null,
                     x.AvgVib.HasValue ? (double)x.AvgVib.Value : null)).ToList());
 
+        // 2C. 7-day 1-hour TelemetryRead buckets for ONNX multi-day failure prediction (max 168 rows/machine)
+        Dictionary<Guid, Dictionary<DateTime, BucketHourly7d>>? hourly7dByMachine = null;
+        if (mlEngine?.IsAvailable == true)
+        {
+            var tel7dRaw = await db.TelemetryRead.AsNoTracking()
+                .Where(t => t.Timestamp >= from7d && t.Timestamp <= nowUtc && machineIds.Contains(t.MachineId))
+                .GroupBy(t => new
+                {
+                    t.MachineId,
+                    t.Timestamp.Year,
+                    t.Timestamp.Month,
+                    t.Timestamp.Day,
+                    t.Timestamp.Hour
+                })
+                .Select(g => new
+                {
+                    g.Key.MachineId,
+                    g.Key.Year,
+                    g.Key.Month,
+                    g.Key.Day,
+                    g.Key.Hour,
+                    Samples = g.Count(),
+                    AvgTemp = g.Average(x => (double?)x.Temperature),
+                    MaxTemp = g.Max(x => (double?)x.Temperature),
+                    AvgTempSq = g.Average(x => (double?)x.Temperature * (double?)x.Temperature),
+                    AvgVib = g.Average(x => (double?)x.Vibration),
+                    MaxVib = g.Max(x => (double?)x.Vibration),
+                    AvgVibSq = g.Average(x => (double?)x.Vibration * (double?)x.Vibration),
+                    AvgPower = g.Average(x => (double?)x.PowerLoadKw)
+                })
+                .ToListAsync(ct);
+
+            hourly7dByMachine = tel7dRaw
+                .GroupBy(x => x.MachineId)
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.ToDictionary(
+                        x => new DateTime(x.Year, x.Month, x.Day, x.Hour, 0, 0, DateTimeKind.Utc),
+                        x =>
+                        {
+                            var stdTemp = x.AvgTemp.HasValue && x.AvgTempSq.HasValue
+                                ? Math.Sqrt(Math.Max(0.0, x.AvgTempSq.Value - x.AvgTemp.Value * x.AvgTemp.Value))
+                                : 0.0;
+                            var stdVib = x.AvgVib.HasValue && x.AvgVibSq.HasValue
+                                ? Math.Sqrt(Math.Max(0.0, x.AvgVibSq.Value - x.AvgVib.Value * x.AvgVib.Value))
+                                : 0.0;
+                            return new BucketHourly7d(
+                                new DateTime(x.Year, x.Month, x.Day, x.Hour, 0, 0, DateTimeKind.Utc),
+                                x.Samples,
+                                x.AvgTemp,
+                                x.MaxTemp,
+                                stdTemp,
+                                x.AvgVib,
+                                x.MaxVib,
+                                stdVib,
+                                x.AvgPower);
+                        }));
+        }
+
         // 3. Last 7d Incidents with timestamps for exponential recency decay (index-only via IX_Incidents_TriggeredAt_Id)
         var inc7dRaw = await db.Incidents.AsNoTracking()
             .Where(i => i.TriggeredAt >= from7d && i.TriggeredAt <= nowUtc && machineIds.Contains(i.MachineId))
@@ -185,6 +258,17 @@ public sealed class PredictiveHealthService(ApplicationDbContext db)
                     }
                     return (Total: total, Critical: critical, WeightedLoad: weightedLoad);
                 });
+
+        var incHourlyByMachine = inc7dRaw
+            .GroupBy(x => x.MachineId)
+            .ToDictionary(
+                g => g.Key,
+                g => g.GroupBy(x =>
+                    {
+                        var utc = DateTime.SpecifyKind(x.TriggeredAt, DateTimeKind.Utc);
+                        return new DateTime(utc.Year, utc.Month, utc.Day, utc.Hour, 0, 0, DateTimeKind.Utc);
+                    })
+                    .ToDictionary(hg => hg.Key, hg => hg.Count()));
 
         // 4. Last 7d ProductionLogs scrap-rate signal (index-only via IX_ProductionLogs_Timestamp)
         var scrap7dMap = await db.ProductionLogs.AsNoTracking()
@@ -261,8 +345,8 @@ public sealed class PredictiveHealthService(ApplicationDbContext db)
             thresholdLookup.TryGetValue(m.Id, out var mThresh);
             var hasPrevPred = latestStoredMap.TryGetValue(m.Id, out var prevPred);
 
-            var (normTemp, warnTemp, critTemp, baseVib, warnVib, critVib) =
-                ResolveEnvelope(m.SimNormTemp, m.SimBaseVib, m.StaticProperties, mThresh);
+            var (normTemp, warnTemp, critTemp, baseVib, warnVib, critVib, normPower) =
+                ResolveEnvelope(m.SimNormTemp, m.SimBaseVib, m.SimNormPower, m.StaticProperties, mThresh);
 
             // Pillar 1: Normalized Time-in-Zone Exposure (24h 15m-buckets + >=2min sustained 15m-window)
             var (thermalPenalty, tempUtil) = ComputeExposurePenalty(
@@ -363,12 +447,73 @@ public sealed class PredictiveHealthService(ApplicationDbContext db)
                 scrapRatePct,
                 m.TotalOperatingHours);
 
-            // Estimate Remaining Useful Life (RUL in hours)
+            // Estimate Remaining Useful Life (RUL in hours) from long-term overhaul cycle & heuristic health
             var baseRul = Math.Max(24.0, OverhaulCycleHours - m.TotalOperatingHours);
             var healthFactor = Math.Pow(healthScore / 100.0, 2.2);
             var rulHours = m.Status == MachineStatus.Error
                 ? Math.Max(4, (int)Math.Round(healthScore * 0.5))
                 : Math.Clamp((int)Math.Round(baseRul * healthFactor), 12, 4_500);
+
+            // Layer 3: ONNX Deep Learning 7-day multi-horizon forecast (runs in ~1ms on CPU)
+            MlFailurePrediction? mlPred = null;
+            if (mlEngine?.IsAvailable == true)
+            {
+                Dictionary<DateTime, BucketHourly7d>? hourlyMap = null;
+                hourly7dByMachine?.TryGetValue(m.Id, out hourlyMap);
+                incHourlyByMachine.TryGetValue(m.Id, out var incHourMap);
+                mlPred = EvaluateOnnxForMachine(
+                    mlEngine,
+                    hourlyMap,
+                    incHourMap,
+                    nowUtc,
+                    new MachineNormalizationBaselines(normTemp, warnTemp, critTemp, baseVib, warnVib, critVib, normPower),
+                    effectiveWearPct / 100.0);
+
+                // Fuse active ONNX degradation forecasts into unified HealthScore, RiskLevel, and RUL
+                // so Est. Time to Service and Health Score never contradict an imminent neural failure alert.
+                if (mlPred.Status == "Active" && mlPred.PredictedRulHours.HasValue)
+                {
+                    var crit24Pct = (mlEngine.Metadata?.Thresholds.Critical24h ?? 0.45) * 100.0;
+                    var warn72Pct = (mlEngine.Metadata?.Thresholds.AtRisk72h ?? 0.35) * 100.0;
+                    var r24 = mlPred.FailureRisk24hPercent ?? 0.0;
+                    var r72 = mlPred.FailureRisk72hPercent ?? 0.0;
+
+                    int? mlHealthCap = null;
+                    if (r24 >= crit24Pct)
+                    {
+                        mlHealthCap = (int)Math.Round(Math.Clamp(60.0 - (r24 - crit24Pct) * 0.65, 18.0, 58.0));
+                    }
+                    else if (r72 >= warn72Pct)
+                    {
+                        mlHealthCap = (int)Math.Round(Math.Clamp(74.0 - (r72 - warn72Pct) * 0.35, 52.0, 74.0));
+                    }
+
+                    if (mlHealthCap.HasValue && mlHealthCap.Value < healthScore)
+                    {
+                        healthScore = mlHealthCap.Value;
+                        riskLevel = healthScore < 50 ? "Critical" : healthScore < 75 ? "AtRisk" : "Healthy";
+
+                        if (string.Equals(component, "All Subsystems Nominal", StringComparison.OrdinalIgnoreCase) &&
+                            !string.IsNullOrWhiteSpace(mlPred.PredictedFaultClass) &&
+                            !string.Equals(mlPred.PredictedFaultClass, "Healthy", StringComparison.OrdinalIgnoreCase))
+                        {
+                            component = mlPred.PredictedFaultClass switch
+                            {
+                                "ThermalDegradation" => "Cooling & Thermal System",
+                                "BearingVibration" => "Spindle / Drive Bearings",
+                                "MechanicalOverload" => "Drive Train & Mechanical Wear",
+                                _ => component
+                            };
+                            if (!string.IsNullOrWhiteSpace(mlPred.PrimaryDriver))
+                            {
+                                driver = mlPred.PrimaryDriver;
+                            }
+                        }
+                    }
+
+                    rulHours = Math.Min(rulHours, mlPred.PredictedRulHours.Value);
+                }
+            }
 
             int? prevScore = hasPrevPred ? prevPred.HealthScore : null;
             int? delta = prevScore.HasValue ? healthScore - prevScore.Value : null;
@@ -411,7 +556,15 @@ public sealed class PredictiveHealthService(ApplicationDbContext db)
                 inc.Critical,
                 hasOpenWo,
                 calcAt,
-                hasOpenWo ? openWoId : null));
+                hasOpenWo ? openWoId : null,
+                mlPred?.FailureRisk24hPercent,
+                mlPred?.FailureRisk72hPercent,
+                mlPred?.PredictedRulHours,
+                mlPred?.PredictedFaultClass,
+                mlPred?.PrimaryDriver,
+                mlPred?.ModelVersion,
+                mlPred?.Status,
+                mlPred?.ObservedHours));
         }
 
         if (newSnapshots is { Count: > 0 })
@@ -456,20 +609,102 @@ public sealed class PredictiveHealthService(ApplicationDbContext db)
                 healthyCount,
                 lowestRul?.RemainingUsefulLifeHours,
                 lowestRul?.MachineName,
-                lastCalculated),
+                lastCalculated,
+                mlEngine?.IsAvailable == true ? mlEngine.Metadata?.ModelVersion : null,
+                mlEngine?.IsAvailable == true ? mlEngine.Metadata?.Metrics?.TestPrAuc24h : null),
             componentRisks,
             ordered,
             nowUtc);
     }
 
-    private static (double NormTemp, double WarnTemp, double CritTemp, double BaseVib, double WarnVib, double CritVib) ResolveEnvelope(
+    private static MlFailurePrediction EvaluateOnnxForMachine(
+        IFailurePredictionEngine mlEngine,
+        Dictionary<DateTime, BucketHourly7d>? hourlyMap,
+        Dictionary<DateTime, int>? incHourMap,
+        DateTime nowUtc,
+        MachineNormalizationBaselines baselines,
+        double currentWear)
+    {
+        var seqLen = mlEngine.Metadata?.SequenceLength ?? 168;
+        var currentHour = new DateTime(nowUtc.Year, nowUtc.Month, nowUtc.Day, nowUtc.Hour, 0, 0, DateTimeKind.Utc);
+        var startHour = currentHour.AddHours(-(seqLen - 1));
+        var observedHours = hourlyMap?.Count ?? 0;
+
+        if (observedHours == 0)
+        {
+            return mlEngine.PredictFromHourlyBuckets(Array.Empty<HourlyBucketFeatureInput>(), baselines, 0);
+        }
+
+        var timeline = new List<HourlyBucketFeatureInput>(seqLen);
+        var wearStart = Math.Max(0.0, currentWear - 0.04);
+
+        var lastAvgTemp = baselines.NormTemp + 10.0 * wearStart;
+        var lastMaxTemp = lastAvgTemp + 0.8;
+        var lastStdTemp = 0.5;
+        var lastAvgVib = baselines.BaseVib * (1.0 + wearStart);
+        var lastMaxVib = lastAvgVib + 0.1;
+        var lastStdVib = 0.08;
+        var lastAvgPower = baselines.NormPower * (1.0 + 0.10 * wearStart);
+
+        for (var i = 0; i < seqLen; i++)
+        {
+            var hour = startHour.AddHours(i);
+            var hourWear = Math.Clamp(wearStart + (currentWear - wearStart) * ((double)i / Math.Max(1, seqLen - 1)), 0.0, 1.0);
+            var incCount = incHourMap != null && incHourMap.TryGetValue(hour, out var c) ? c : 0;
+
+            if (hourlyMap != null && hourlyMap.TryGetValue(hour, out var b) && b.Samples > 0)
+            {
+                var avgT = b.AvgTemp ?? lastAvgTemp;
+                var maxT = b.MaxTemp ?? avgT;
+                var avgV = b.AvgVib ?? lastAvgVib;
+                var maxV = b.MaxVib ?? avgV;
+                var avgP = b.AvgPower ?? lastAvgPower;
+
+                // Estimate fraction of readings exceeding Warning threshold in this hour
+                var warnRatio = 0.0;
+                if (avgT >= baselines.WarnTemp || avgV >= baselines.WarnVib)
+                {
+                    warnRatio = 1.0;
+                }
+                else if (maxT >= baselines.WarnTemp || maxV >= baselines.WarnVib)
+                {
+                    var tFrac = maxT > avgT ? Math.Clamp((maxT - baselines.WarnTemp) / Math.Max(0.5, maxT - avgT), 0.15, 0.85) : 0.35;
+                    var vFrac = maxV > avgV ? Math.Clamp((maxV - baselines.WarnVib) / Math.Max(0.1, maxV - avgV), 0.15, 0.85) : 0.35;
+                    warnRatio = Math.Max(maxT >= baselines.WarnTemp ? tFrac : 0.0, maxV >= baselines.WarnVib ? vFrac : 0.0);
+                }
+
+                timeline.Add(new HourlyBucketFeatureInput(
+                    avgT, maxT, b.StdTemp, avgV, maxV, b.StdVib, avgP, warnRatio, incCount, hourWear));
+
+                lastAvgTemp = avgT;
+                lastMaxTemp = maxT;
+                lastStdTemp = b.StdTemp;
+                lastAvgVib = avgV;
+                lastMaxVib = maxV;
+                lastStdVib = b.StdVib;
+                lastAvgPower = avgP;
+            }
+            else
+            {
+                // Carry forward nominal/last-known steady state for missing hours
+                timeline.Add(new HourlyBucketFeatureInput(
+                    lastAvgTemp, lastMaxTemp, lastStdTemp, lastAvgVib, lastMaxVib, lastStdVib, lastAvgPower, 0.0, incCount, hourWear));
+            }
+        }
+
+        return mlEngine.PredictFromHourlyBuckets(timeline, baselines, observedHours);
+    }
+
+    private static (double NormTemp, double WarnTemp, double CritTemp, double BaseVib, double WarnVib, double CritVib, double NormPower) ResolveEnvelope(
         double? simNormTemp,
         double? simBaseVib,
+        double? simNormPower,
         string? staticProperties,
         Dictionary<string, (double Warn, double Crit)>? thresholds)
     {
         double? jsonNormTemp = null;
         double? jsonBaseVib = null;
+        double? jsonNormPower = null;
 
         if (!string.IsNullOrWhiteSpace(staticProperties))
         {
@@ -482,6 +717,8 @@ public sealed class PredictiveHealthService(ApplicationDbContext db)
                         jsonNormTemp = tv;
                     if (doc.RootElement.TryGetProperty("BaseVib", out var vp) && vp.TryGetDouble(out var vv) && double.IsFinite(vv))
                         jsonBaseVib = vv;
+                    if (doc.RootElement.TryGetProperty("NormPower", out var pp) && pp.TryGetDouble(out var pv) && double.IsFinite(pv))
+                        jsonNormPower = pv;
                 }
             }
             catch (JsonException)
@@ -506,7 +743,10 @@ public sealed class PredictiveHealthService(ApplicationDbContext db)
         critVib = Math.Max(critVib, warnVib + 0.5);
         baseVib = Math.Min(baseVib, warnVib - 0.5);
 
-        return (normTemp, warnTemp, critTemp, baseVib, warnVib, critVib);
+        var normPower = simNormPower ?? jsonNormPower ?? 15.0;
+        if (normPower <= 0) normPower = 15.0;
+
+        return (normTemp, warnTemp, critTemp, baseVib, warnVib, critVib, normPower);
     }
 
     private static (double Penalty, double? SustainedUtilPct) ComputeExposurePenalty(

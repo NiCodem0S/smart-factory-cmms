@@ -1,8 +1,9 @@
-import { X, LayoutDashboard, Factory, Cpu, AlertTriangle, Wrench, BarChart3, Zap, Settings, LogOut, CalendarClock, Users } from 'lucide-react'
+import { X, LayoutDashboard, Factory, Cpu, AlertTriangle, Wrench, BarChart3, Zap, Settings, LogOut, CalendarClock, Users, Compass } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { NavLink, Link } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
+import { useProjectGuide } from '../../context/ProjectGuideContext'
 
 interface SidebarProps {
     isOpen: boolean;
@@ -12,6 +13,7 @@ interface SidebarProps {
 export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
     const { user, logout } = useAuth();
     const { theme } = useTheme();
+    const { isOpen: isGuideOpen, activeHighlightPath, openGuide, disableGuide } = useProjectGuide();
     const isDark = theme === 'dark';
     const close = () => setIsOpen(false);
     const closeButton = useRef<HTMLButtonElement>(null);
@@ -41,6 +43,14 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
             default: return role || 'User';
         }
     };
+
+    const renderTourBeacon = (path: string) =>
+        activeHighlightPath === path ? (
+            <span className="ml-auto relative flex h-2 w-2 shrink-0" aria-hidden="true">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75" />
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-400" />
+            </span>
+        ) : null;
 
     return (
         <>
@@ -96,6 +106,7 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
                     >
                         <LayoutDashboard className="w-4 h-4 mr-3 shrink-0 text-slate-400" />
                         <span>Live Dashboard</span>
+                        {renderTourBeacon('/dashboard')}
                     </NavLink>
                     <NavLink
                         to="/production"
@@ -110,6 +121,7 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
                     >
                         <Factory className="w-4 h-4 mr-3 shrink-0 text-slate-400" />
                         <span>Production Lines</span>
+                        {renderTourBeacon('/production')}
                     </NavLink>
                     <NavLink
                         to="/machines"
@@ -124,10 +136,12 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
                     >
                         <Cpu className="w-4 h-4 mr-3 shrink-0" />
                         <span>Machine Fleet</span>
+                        {renderTourBeacon('/machines')}
                     </NavLink>
                     <NavLink to="/simulation" onClick={close} className={({ isActive }) => `flex items-center px-6 py-2.5 text-sm font-semibold ${isActive ? 'bg-blue-600/10 text-blue-400 border-r-4 border-blue-500' : 'text-slate-300 hover:bg-slate-800 hover:text-white'}`}>
                         <Zap className="w-4 h-4 mr-3 shrink-0" />
                         <span>Machine Simulation</span>
+                        {renderTourBeacon('/simulation')}
                     </NavLink>
                     <NavLink
                         to="/incidents"
@@ -142,6 +156,7 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
                     >
                         <AlertTriangle className="w-4 h-4 mr-3 shrink-0" />
                         <span>Incident History</span>
+                        {renderTourBeacon('/incidents')}
                     </NavLink>
 
                     {/* SECTION 2: PLANNING */}
@@ -161,6 +176,7 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
                     >
                         <Wrench className="w-4 h-4 mr-3 shrink-0" />
                         <span>Maintenance</span>
+                        {renderTourBeacon('/maintenance')}
                     </NavLink>
                     <NavLink
                         to="/analytics"
@@ -175,6 +191,7 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
                     >
                         <BarChart3 className="w-4 h-4 mr-3 shrink-0" />
                         <span>Analytics & Reports</span>
+                        {renderTourBeacon('/analytics')}
                     </NavLink>
                     <NavLink
                         to="/planning"
@@ -189,6 +206,7 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
                     >
                         <CalendarClock className="w-4 h-4 mr-3 shrink-0" />
                         <span>Products & Shifts</span>
+                        {renderTourBeacon('/planning')}
                     </NavLink>
 
                     {/* SECTION 3: SYSTEM */}
@@ -209,6 +227,7 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
                         >
                             <Users className="w-4 h-4 mr-3 shrink-0" />
                             <span>Team & Access</span>
+                            {renderTourBeacon('/team')}
                         </NavLink>
                     )}
                     <NavLink
@@ -224,8 +243,46 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
                     >
                         <Settings className="w-4 h-4 mr-3 shrink-0" />
                         <span>Settings</span>
+                        {renderTourBeacon('/settings')}
                     </NavLink>
                 </nav>
+
+                {/* Interactive Project Guide Launcher */}
+                <div
+                    className="px-3.5 py-2.5 border-t shrink-0"
+                    style={{ borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#1e293b' }}
+                >
+                    <button
+                        type="button"
+                        onClick={() => {
+                            if (isGuideOpen) {
+                                disableGuide()
+                            } else {
+                                openGuide()
+                            }
+                            close()
+                        }}
+                        className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                            isGuideOpen
+                                ? 'bg-blue-500/15 border-blue-500/35 text-blue-300 hover:bg-blue-500/20'
+                                : 'bg-white/[0.03] border-white/10 text-slate-300 hover:bg-white/[0.07] hover:text-white'
+                        }`}
+                    >
+                        <span className="flex items-center gap-2 min-w-0">
+                            <Compass className={`w-4 h-4 shrink-0 ${isGuideOpen ? 'text-blue-400' : 'text-slate-400'}`} />
+                            <span className="truncate">Project Guide</span>
+                        </span>
+                        <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider shrink-0 ${
+                                isGuideOpen
+                                    ? 'bg-blue-500/25 text-blue-200'
+                                    : 'bg-white/10 text-slate-400'
+                            }`}
+                        >
+                            {isGuideOpen ? 'On' : 'Off'}
+                        </span>
+                    </button>
+                </div>
 
                 {/* User Profile Footer & Logout */}
                 <div

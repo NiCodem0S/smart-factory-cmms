@@ -12,6 +12,7 @@ using Microsoft.OpenApi.Models;
 using Serilog;
 using SmartFactoryCMMS.Api.Data;
 using SmartFactoryCMMS.Api.Hubs;
+using SmartFactoryCMMS.Api.ML;
 using SmartFactoryCMMS.Api.Models;
 using SmartFactoryCMMS.Api.Repositories;
 using SmartFactoryCMMS.Api.Repositories.Abstract;
@@ -325,6 +326,7 @@ builder.Services.AddScoped<IJwtTokenService, JwtTokenService>();
 builder.Services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
 builder.Services.AddScoped<IRefreshTokenService, RefreshTokenService>();
 builder.Services.AddScoped<IUserContext, UserContext>();
+builder.Services.AddSingleton<IFailurePredictionEngine, OnnxFailurePredictionService>();
 builder.Services.AddScoped<PredictiveHealthService>();
 builder.Services.AddSingleton<RedisConnectionProvider>();
 builder.Services.AddHealthChecks().AddCheck<RedisHealthCheck>("simulation-redis");
@@ -415,6 +417,7 @@ using (var scope = app.Services.CreateScope())
         DatabaseSeeder.SeedOwnerAccount(context, demoOpts);
         SimulationProfileSeeder.Seed(context);
         SimulationProfileSeeder.ApplyBaselineDefaults(context);
+        DatabaseSeeder.EnsureSevenDayTelemetryHistory(context);
     }
     catch (Exception ex)
     {

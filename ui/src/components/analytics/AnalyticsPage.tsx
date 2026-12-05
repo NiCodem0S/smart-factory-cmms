@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import {
     Activity,
     ArrowUpRight,
+    Brain,
     Building2,
     CheckCircle2,
     Clock,
@@ -39,10 +40,11 @@ import type {
     AnalyticsRange,
     AnalyticsWearPoint,
 } from '../../types/analytics'
-import type {
-    PredictiveHealthOverview,
-    PredictiveMachineItem,
-    PredictiveRiskLevel,
+import {
+    formatMlFaultLabel,
+    type PredictiveHealthOverview,
+    type PredictiveMachineItem,
+    type PredictiveRiskLevel,
 } from '../../types/predictive'
 import Select from '../common/Select'
 import { shortHallName, shortHallPillName } from '../live_dashboard/operations/operationsHelpers'
@@ -1889,6 +1891,23 @@ export default function AnalyticsPage() {
 
                                     {predictiveSummary && (
                                         <div className="flex items-center flex-wrap gap-2 text-[11px] sf-ops-num">
+                                            {predictiveSummary.mlModelVersion && (
+                                                <span
+                                                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border font-bold"
+                                                    style={{
+                                                        background: 'var(--sf-accent-soft)',
+                                                        borderColor: 'var(--sf-accent)',
+                                                        color: 'var(--sf-accent)',
+                                                    }}
+                                                    title="Active 7-day 1h-bucket Multi-Task CNN-GRU ONNX model running locally in .NET"
+                                                >
+                                                    <Brain className="w-3 h-3" />
+                                                    ONNX · {predictiveSummary.mlModelVersion}
+                                                    {predictiveSummary.mlModelPrAuc24h
+                                                        ? ` · PR-AUC ${(predictiveSummary.mlModelPrAuc24h * 100).toFixed(1)}%`
+                                                        : ''}
+                                                </span>
+                                            )}
                                             <span
                                                 className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-bold"
                                                 style={{
@@ -1972,7 +1991,13 @@ export default function AnalyticsPage() {
                                                 </h3>
                                                 <p className="text-xs sf-ops-num mt-0.5 truncate" style={{ color: 'var(--sf-muted)' }}>
                                                     {hoveredPredictive
-                                                        ? `${hoveredPredictive.machineName} · Score ${hoveredPredictive.healthScore}/100 · RUL ~${formatRul(hoveredPredictive.remainingUsefulLifeHours)} · ${hoveredPredictive.predictedFailureComponent}`
+                                                        ? `${hoveredPredictive.machineName} · Score ${hoveredPredictive.healthScore}/100 · RUL ~${formatRul(hoveredPredictive.remainingUsefulLifeHours)}${
+                                                              hoveredPredictive.mlStatus === 'Active' &&
+                                                              hoveredPredictive.mlFailureRisk24hPercent !== null &&
+                                                              hoveredPredictive.mlFailureRisk24hPercent !== undefined
+                                                                  ? ` · AI 24h ${hoveredPredictive.mlFailureRisk24hPercent.toFixed(0)}% / 72h ${(hoveredPredictive.mlFailureRisk72hPercent ?? 0).toFixed(0)}%`
+                                                                  : ''
+                                                          } · ${hoveredPredictive.predictedFailureComponent}`
                                                         : 'Hover any bar to inspect health score and RUL · click to open machine'}
                                                 </p>
                                             </div>
@@ -2162,10 +2187,55 @@ export default function AnalyticsPage() {
                                                                                 : ''}
                                                                         </span>
                                                                     </div>
-                                                                    <div className="text-[11px] mt-0.5 truncate">
-                                                                        <span className="font-semibold" style={{ color: tone.fg }}>
+                                                                    <div className="text-[11px] mt-0.5 flex items-center flex-wrap gap-1.5">
+                                                                        <span className="font-semibold truncate" style={{ color: tone.fg }}>
                                                                             {item.predictedFailureComponent}
                                                                         </span>
+                                                                        {item.mlStatus === 'Active' &&
+                                                                            item.mlFailureRisk24hPercent !== null &&
+                                                                            item.mlFailureRisk24hPercent !== undefined && (
+                                                                                <span
+                                                                                    className="sf-ops-num inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0"
+                                                                                    style={{
+                                                                                        background:
+                                                                                            item.mlFailureRisk24hPercent >= 45
+                                                                                                ? 'var(--sf-error-bg)'
+                                                                                                : (item.mlFailureRisk72hPercent ?? 0) >= 35
+                                                                                                  ? 'var(--sf-warning-bg)'
+                                                                                                  : 'var(--sf-running-bg)',
+                                                                                        color:
+                                                                                            item.mlFailureRisk24hPercent >= 45
+                                                                                                ? 'var(--sf-error)'
+                                                                                                : (item.mlFailureRisk72hPercent ?? 0) >= 35
+                                                                                                  ? 'var(--sf-warning)'
+                                                                                                  : 'var(--sf-running)',
+                                                                                    }}
+                                                                                    title={
+                                                                                        item.mlDriver
+                                                                                            ? `ONNX (${item.mlModelVersion}): ${item.mlDriver}`
+                                                                                            : 'ONNX 24h / 72h failure probability'
+                                                                                    }
+                                                                                >
+                                                                                    <Brain className="w-2.5 h-2.5" />
+                                                                                    24h {item.mlFailureRisk24hPercent.toFixed(0)}% · 72h{' '}
+                                                                                    {(item.mlFailureRisk72hPercent ?? 0).toFixed(0)}%
+                                                                                </span>
+                                                                            )}
+                                                                        {item.mlStatus === 'Active' &&
+                                                                            item.mlPredictedFault &&
+                                                                            item.mlPredictedFault !== 'Healthy' && (
+                                                                                <span
+                                                                                    className="text-[10px] font-semibold px-1.5 py-0.5 rounded border shrink-0"
+                                                                                    style={{
+                                                                                        background: 'var(--sf-surface-2)',
+                                                                                        borderColor: 'var(--sf-border)',
+                                                                                        color: 'var(--sf-text-2)',
+                                                                                    }}
+                                                                                    title={item.mlDriver ?? undefined}
+                                                                                >
+                                                                                    {formatMlFaultLabel(item.mlPredictedFault)}
+                                                                                </span>
+                                                                            )}
                                                                     </div>
                                                                 </div>
                                                             </div>

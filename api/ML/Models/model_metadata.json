@@ -1,0 +1,44 @@
+{
+  "modelVersion": "hourly-cnn-gru-v1.0",
+  "onnxFileName": "failure_predictor_v1.onnx",
+  "sequenceLength": 168,
+  "bucketSeconds": 3600,
+  "horizon24hSeconds": 86400,
+  "horizon72hSeconds": 259200,
+  "rulCapHours": 336.0,
+  "featureOrder": [
+    "avg_temp_norm",
+    "max_temp_norm",
+    "std_temp_norm",
+    "avg_vib_norm",
+    "max_vib_norm",
+    "std_vib_norm",
+    "avg_power_norm",
+    "warning_ratio",
+    "incidents_norm",
+    "wear"
+  ],
+  "faultClasses": [
+    "Healthy",
+    "ThermalDegradation",
+    "BearingVibration",
+    "MechanicalOverload"
+  ],
+  "thresholds": {
+    "atRisk72h": 0.35,
+    "critical24h": 0.45
+  },
+  "metrics": {
+    "testPrAuc24h": 0.9676,
+    "testPrAuc72h": 0.9104,
+    "testRocAuc24h": 0.9974,
+    "testRocAuc72h": 0.9516,
+    "testPrecision24h": 0.8878,
+    "testRecall24h": 0.9034,
+    "testF1_24h": 0.8955,
+    "rulMaeHoursNearFault": 36.17,
+    "faultClassAccuracyPercent": 93.62,
+    "healthyFalseAlarm24hPercent": 0.0,
+    "averageLeadTimeHours": 57.8
+  }
+}

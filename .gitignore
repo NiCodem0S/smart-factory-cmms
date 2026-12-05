@@ -65,6 +65,7 @@ docs/SIMULATION_GUIDE.md
 docs/SYMULACJA_*.md
 docs/TELEMETRIA_*.md
 docs/SECURITY_AUDIT_VPS.md
+docs/OPIS_PROJEKTU.md
 docs/diagramy-uml/
 docs/**/*.drawio
 docs/**/*.pdf
@@ -72,4 +73,7 @@ ui/public/dashboard-concepts.html
 ui/src/**/mockup/
 ui/src/**/mockup_*/
 ui/src/**/*Mockup*
+
+# ML generated training datasets (keep notebooks & small exported ONNX models tracked)
+ml/data/
 

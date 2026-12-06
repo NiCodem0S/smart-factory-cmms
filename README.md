@@ -216,20 +216,6 @@ npx tsc --noEmit
 npm run build
 npm run test:telemetry
 ```
-
----
-
-## Retraining the ONNX Model (Optional)
-
-The repository already ships with the trained weights in [`api/ML/Models/failure_predictor_v1.onnx`](api/ML/Models/failure_predictor_v1.onnx), so you do **not** need Python or a GPU to run the app. If you want to regenerate the dataset or retrain the model:
-
-1. Generate fresh multi-week hourly lifecycles (`ml/data/factory_hourly_lifecycles.csv`):
-   ```bash
-   dotnet run --project tools/DatasetGenerator -c Release -- --runs 1500 --output ml/data/factory_hourly_lifecycles.csv
-   ```
-2. Open [`ml/train_failure_predictor.ipynb`](ml/train_failure_predictor.ipynb) in Google Colab (T4/L4 GPU) or local PyTorch, upload the CSV, and run all cells.
-3. Extract the exported `failure_predictor_v1.onnx`, `model_metadata.json`, and `golden_test_cases.json` into `api/ML/Models/` and run `dotnet test` to confirm numerical parity.
-
 ---
 
 ## License

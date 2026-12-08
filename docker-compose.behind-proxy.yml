@@ -1,0 +1,13 @@
+# Use this override when your Ubuntu server ALREADY has Nginx, Caddy, Apache,
+# Nginx Proxy Manager, or Cloudflare Tunnel listening on ports 80/443:
+#
+#   docker compose -f docker-compose.prod.yml -f docker-compose.behind-proxy.yml up -d --build
+#
+services:
+  web:
+    ports: !override
+      - "127.0.0.1:${APP_HTTP_PORT:-8088}:80"
+    volumes:
+      - ./deploy/Caddyfile.internal:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config

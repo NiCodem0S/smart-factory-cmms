@@ -1,0 +1,35 @@
+# Standalone mode: Caddy owns ports 80/443 and auto-provisions Let's Encrypt HTTPS
+{$APP_DOMAIN} {
+    encode zstd gzip
+
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    # REST API
+    handle /api/* {
+        reverse_proxy api:8080
+    }
+
+    # SignalR WebSockets & negotiate endpoint
+    handle /hubs/* {
+        reverse_proxy api:8080
+    }
+
+    # Health check (optional internal use)
+    handle /health/live {
+        reverse_proxy api:8080
+    }
+
+    # Static React SPA (immutable hashed assets + React Router fallback)
+    handle {
+        root * /srv
+        @assets path /assets/*
+        header @assets Cache-Control "public, max-age=31536000, immutable"
+        try_files {path} /index.html
+        file_server
+    }
+}

@@ -66,6 +66,7 @@ docs/SYMULACJA_*.md
 docs/TELEMETRIA_*.md
 docs/SECURITY_AUDIT_VPS.md
 docs/OPIS_PROJEKTU.md
+docs/DEPLOY_UBUNTU_VPS.md
 docs/diagramy-uml/
 docs/**/*.drawio
 docs/**/*.pdf

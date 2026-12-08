@@ -1,0 +1,125 @@
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Express"
+      MSSQL_SA_PASSWORD: "${SQL_SA_PASSWORD:?SQL_SA_PASSWORD is required}"
+      MSSQL_MEMORY_LIMIT_MB: "${SQL_MEMORY_LIMIT_MB:-2048}"
+    volumes:
+      - mssql-data:/var/opt/mssql
+    networks:
+      - internal
+    mem_limit: 2560m
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q \"SELECT 1\" -b -o /dev/null || /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" -b -o /dev/null",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command:
+      - sh
+      - -c
+      - |
+        exec redis-server \
+          --appendonly yes \
+          --appendfsync everysec \
+          --maxmemory 256mb \
+          --maxmemory-policy noeviction \
+          --requirepass "$$REDIS_PASSWORD" \
+          --rename-command CONFIG "" \
+          --rename-command FLUSHALL "" \
+          --rename-command FLUSHDB "" \
+          --rename-command DEBUG ""
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?REDIS_PASSWORD is required}"
+    volumes:
+      - redis-data:/data
+    networks:
+      - internal
+    mem_limit: 384m
+    cpus: 0.5
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: "Production"
+      DisableHttpsRedirection: "true"
+      AllowedHosts: "${APP_DOMAIN:?APP_DOMAIN is required};localhost;127.0.0.1"
+      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=SmartFactoryCMMS;User Id=sa;Password=${SQL_SA_PASSWORD};TrustServerCertificate=True;Encrypt=True;MultipleActiveResultSets=True;"
+      Redis__ConnectionString: "redis:6379,password=${REDIS_PASSWORD},abortConnect=false"
+      Jwt__SecretKey: "${JWT_SECRET_KEY:?JWT_SECRET_KEY is required}"
+      Jwt__Issuer: "SmartFactoryCMMS.Api"
+      Jwt__Audience: "SmartFactoryCMMS.UI"
+      Cors__AllowedOrigins__0: "https://${APP_DOMAIN}"
+      DemoMode__Enabled: "${DEMO_MODE_ENABLED:-true}"
+      DemoMode__OwnerEmail: "${DEMO_OWNER_EMAIL:-}"
+      DemoMode__OwnerPassword: "${DEMO_OWNER_PASSWORD:-}"
+    volumes:
+      - api-logs:/app/Logs
+    networks:
+      - internal
+    mem_limit: 768m
+    security_opt:
+      - no-new-privileges:true
+
+  web:
+    build:
+      context: .
+      dockerfile: ui/Dockerfile
+      args:
+        VITE_API_BASE_URL: "/api"
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      APP_DOMAIN: "${APP_DOMAIN:?APP_DOMAIN is required}"
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - internal
+    mem_limit: 256m
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  internal:
+    driver: bridge
+
+volumes:
+  mssql-data:
+  redis-data:
+  api-logs:
+  caddy-data:
+  caddy-config:

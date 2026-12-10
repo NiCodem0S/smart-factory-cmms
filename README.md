@@ -1,8 +1,6 @@
 # SmartFactory CMMS
 
-A full-stack **Computerized Maintenance Management System (CMMS)** backed by a live industrial digital twin and an embedded **ONNX predictive maintenance model**.
-
-Instead of mocking charts with fake frontend data, a `.NET 8` backend runs a continuous physics simulation for each machine, streams telemetry over **Redis + SignalR**, persists batched history to **SQL Server**, accepts real physical **IoT/PLC** HTTP telemetry, and scores 7-day hourly sensor windows with a **PyTorch CNN-GRU neural network** running natively in C# via `Microsoft.ML.OnnxRuntime`.
+**SmartFactory CMMS** is a full-stack maintenance management and factory monitoring platform that combines real-time machine telemetry, production line tracking, work-order workflows, and neural predictive maintenance. Built with **.NET 8**, **React 19**, **Redis**, **SignalR**, and **SQL Server**, it monitors both physics-simulated digital twins and real IoT/PLC devices, scoring 7-day sensor windows natively in C# via an embedded **PyTorch ONNX** model.
 
 ![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4?style=flat-square&logo=dotnet&logoColor=white)
 ![React 19](https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white)
